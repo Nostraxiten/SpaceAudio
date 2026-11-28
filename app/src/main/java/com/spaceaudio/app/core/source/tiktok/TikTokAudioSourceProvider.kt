@@ -177,6 +177,7 @@ class TikTokAudioSourceProvider(
                     file = outputFile,
                     metadata = metadata,
                     durationMs = durationMs,
+                    sizeBytes = outputFile.length(),
                     mimeType = "audio/mpeg"
                 )
             )
