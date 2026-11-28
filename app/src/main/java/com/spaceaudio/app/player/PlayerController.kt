@@ -320,6 +320,27 @@ class PlayerController(
         }
     }
 
+    fun playRandomTrack() {
+        val state = _playerState.value
+        if (state.queue.isEmpty()) return
+        if (state.queue.size == 1) {
+            seekTo(0)
+            play()
+            return
+        }
+        val candidates = state.queue.indices.filter { it != state.currentIndex }
+        val randomIndex = if (candidates.isNotEmpty()) candidates.random() else 0
+        val randomTrack = state.queue.getOrNull(randomIndex) ?: return
+        _playerState.update {
+            it.copy(
+                currentTrack = randomTrack,
+                currentIndex = randomIndex,
+                isShuffleEnabled = true
+            )
+        }
+        playMediaItem(randomTrack)
+    }
+
     fun cycleRepeatMode() {
         val nextMode = _playerState.value.repeatMode.next()
         _playerState.update { it.copy(repeatMode = nextMode) }
