@@ -1,6 +1,7 @@
 package com.spaceaudio.app.ui
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -120,6 +121,10 @@ fun MainAppScreen(
         Screen.Folders
     )
 
+    BackHandler(enabled = isFullPlayerExpanded) {
+        isFullPlayerExpanded = false
+    }
+
     Box(modifier = Modifier.fillMaxSize().background(SpaceDarkBg)) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -135,6 +140,7 @@ fun MainAppScreen(
                             playerState = playerState,
                             onPlayPause = { playerController.togglePlayPause() },
                             onSkipNext = { playerController.skipToNext() },
+                            onSkipPrevious = { playerController.skipToPrevious() },
                             onClick = { isFullPlayerExpanded = true },
                             modifier = Modifier.fillMaxWidth()
                         )
