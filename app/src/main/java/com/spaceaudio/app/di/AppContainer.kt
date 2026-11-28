@@ -3,6 +3,7 @@ package com.spaceaudio.app.di
 import android.content.Context
 import com.spaceaudio.app.core.source.AudioSourceManager
 import com.spaceaudio.app.core.source.direct.DirectAudioUrlSourceProvider
+import com.spaceaudio.app.core.source.tiktok.TikTokAudioSourceProvider
 import com.spaceaudio.app.core.source.youtube.YouTubeAudioSourceProvider
 import com.spaceaudio.app.data.local.SpaceAudioDatabase
 import com.spaceaudio.app.data.repository.AudioRepository
@@ -27,6 +28,7 @@ class AppContainer(private val context: Context) {
         AudioSourceManager(
             providers = listOf(
                 YouTubeAudioSourceProvider(context),
+                TikTokAudioSourceProvider(context),
                 DirectAudioUrlSourceProvider()
             )
         )

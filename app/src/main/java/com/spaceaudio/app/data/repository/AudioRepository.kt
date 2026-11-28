@@ -44,6 +44,7 @@ interface AudioRepository {
     suspend fun setFavorite(trackId: Long, isFavorite: Boolean)
     suspend fun recordTrackPlayed(trackId: Long)
     suspend fun updateTrackDuration(trackId: Long, durationMs: Long)
+    suspend fun updateTrackMetadata(trackId: Long, title: String, artist: String)
     suspend fun deleteTrack(track: TrackEntity, deleteLocalFile: Boolean = true)
     suspend fun createPlaylist(name: String): Long
     suspend fun addTrackToPlaylist(playlistId: Long, trackId: Long)

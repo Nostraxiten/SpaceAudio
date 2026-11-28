@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreVert
@@ -65,6 +66,7 @@ fun TrackItem(
     onAddToQueue: () -> Unit,
     onDelete: () -> Unit,
     onMoveToFolder: (() -> Unit)? = null,
+    onEditTrack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showMenu by remember { mutableStateOf(false) }
@@ -233,6 +235,18 @@ fun TrackItem(
                         showMenu = false
                     }
                 )
+                if (onEditTrack != null) {
+                    DropdownMenuItem(
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Default.Edit, contentDescription = null, tint = NeonCyan)
+                        },
+                        text = { Text("Editar título / artista", color = TextPrimary) },
+                        onClick = {
+                            onEditTrack()
+                            showMenu = false
+                        }
+                    )
+                }
                 if (onMoveToFolder != null) {
                     DropdownMenuItem(
                         leadingIcon = {

@@ -67,4 +67,10 @@ class LibraryViewModel(
             audioRepository.deleteTrack(track, deleteLocalFile = true)
         }
     }
+
+    fun updateTrackMetadata(trackId: Long, title: String, artist: String) {
+        viewModelScope.launch {
+            audioRepository.updateTrackMetadata(trackId, title, artist)
+        }
+    }
 }
