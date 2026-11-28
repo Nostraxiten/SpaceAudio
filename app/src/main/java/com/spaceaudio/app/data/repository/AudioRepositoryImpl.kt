@@ -173,6 +173,18 @@ class AudioRepositoryImpl(
         }
     }
 
+    override suspend fun updateTrackMetadata(trackId: Long, title: String, artist: String) {
+        val cleanTitle = title.trim()
+        val cleanArtist = artist.trim()
+        if (cleanTitle.isNotBlank()) {
+            trackDao.updateTrackMetadata(
+                trackId = trackId,
+                title = cleanTitle,
+                artist = cleanArtist.ifBlank { "Unknown Artist" }
+            )
+        }
+    }
+
     override suspend fun deleteTrack(track: TrackEntity, deleteLocalFile: Boolean) {
         trackDao.deleteTrack(track)
         if (deleteLocalFile) {

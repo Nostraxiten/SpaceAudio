@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.spaceaudio.app.core.source.AudioMetadata
 import com.spaceaudio.app.core.source.DownloadProgress
 import com.spaceaudio.app.core.source.DownloadStage
+import com.spaceaudio.app.core.source.UrlListParser
+import com.spaceaudio.app.core.source.tiktok.TikTokUrlParser
 import com.spaceaudio.app.core.source.youtube.YouTubeUrlParser
 import com.spaceaudio.app.data.local.entity.TrackEntity
 import com.spaceaudio.app.data.repository.AudioRepository
@@ -14,7 +16,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class ImportMode {
+    SINGLE_URL,
+    BATCH_LIST
+}
+
+data class BatchFailure(
+    val url: String,
+    val reason: String
+)
+
 data class ImportUiState(
+    val importMode: ImportMode = ImportMode.SINGLE_URL,
     val urlInput: String = "",
     val isValidUrl: Boolean = false,
     val detectedProvider: String? = null,
@@ -26,7 +39,17 @@ data class ImportUiState(
     val downloadProgress: DownloadProgress? = null,
     val isDownloading: Boolean = false,
     val importedTrack: TrackEntity? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    // Batch ("Lista") state
+    val batchTextInput: String = "",
+    val parsedBatchUrls: List<String> = emptyList(),
+    val isBatchDownloading: Boolean = false,
+    val batchTotalCount: Int = 0,
+    val batchCurrentIndex: Int = 0,
+    val batchCurrentUrl: String = "",
+    val batchSucceededTracks: List<TrackEntity> = emptyList(),
+    val batchFailedItems: List<BatchFailure> = emptyList(),
+    val batchCompleted: Boolean = false
 )
 
 class ImportAudioViewModel(
@@ -36,18 +59,25 @@ class ImportAudioViewModel(
     private val _uiState = MutableStateFlow(ImportUiState())
     val uiState: StateFlow<ImportUiState> = _uiState.asStateFlow()
 
+    fun setImportMode(mode: ImportMode) {
+        _uiState.update { it.copy(importMode = mode, errorMessage = null) }
+    }
+
     fun onUrlChanged(newUrl: String) {
         val trimmed = newUrl.trim()
-        val videoId = YouTubeUrlParser.extractVideoId(trimmed)
-        val isYouTube = videoId != null
-        val isDirect = !isYouTube && (
-            trimmed.endsWith(".mp3") || trimmed.endsWith(".m4a") ||
-            trimmed.endsWith(".aac") || trimmed.endsWith(".ogg")
-        )
+        val isYouTube = YouTubeUrlParser.extractVideoId(trimmed) != null
+        val isTikTok = !isYouTube && TikTokUrlParser.isTikTokUrl(trimmed)
+        val isDirect = !isYouTube && !isTikTok && (
+            trimmed.endsWith(".mp3", ignoreCase = true) ||
+                trimmed.endsWith(".m4a", ignoreCase = true) ||
+                trimmed.endsWith(".aac", ignoreCase = true) ||
+                trimmed.endsWith(".ogg", ignoreCase = true)
+            )
         val isHttp = trimmed.startsWith("http://") || trimmed.startsWith("https://")
 
         val providerName = when {
             isYouTube -> "YouTube"
+            isTikTok  -> "TikTok"
             isDirect  -> "Direct Audio"
             isHttp    -> "Web Audio"
             else      -> null
@@ -64,8 +94,8 @@ class ImportAudioViewModel(
             )
         }
 
-        // Auto-analyze when a valid YouTube link is pasted
-        if (isYouTube && trimmed.isNotBlank()) {
+        // Auto-analyze when a valid YouTube or TikTok link is pasted
+        if ((isYouTube || isTikTok) && trimmed.isNotBlank()) {
             analyzeUrl()
         }
     }
@@ -91,7 +121,7 @@ class ImportAudioViewModel(
                 _uiState.update {
                     it.copy(
                         isAnalyzing = false,
-                        errorMessage = error.message ?: "Could not fetch track info. Check the URL and try again."
+                        errorMessage = error.message ?: "No se pudo obtener información del enlace."
                     )
                 }
             }
@@ -115,14 +145,16 @@ class ImportAudioViewModel(
         val url = state.urlInput.trim()
         if (url.isBlank()) return
 
-        // Use custom title if provided; fall back to analyzed metadata title
         val effectiveTitle = state.customTitle.takeIf { it.isNotBlank() }
 
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isDownloading = true,
-                    downloadProgress = DownloadProgress(stage = DownloadStage.VALIDATING, message = "Starting import..."),
+                    downloadProgress = DownloadProgress(
+                        stage = DownloadStage.VALIDATING,
+                        message = "Iniciando descarga..."
+                    ),
                     errorMessage = null
                 )
             }
@@ -151,20 +183,110 @@ class ImportAudioViewModel(
                     it.copy(
                         isDownloading = false,
                         downloadProgress = null,
-                        errorMessage = error.message ?: "Failed to import audio. Please try again."
+                        errorMessage = error.message ?: "Error al importar el audio. Inténtalo de nuevo."
                     )
                 }
             }
         }
     }
 
+    // ── Batch ("Lista") import ────────────────────────────────────────────────
+
+    fun onBatchTextChanged(rawText: String) {
+        val urls = UrlListParser.parseUrls(rawText)
+        _uiState.update {
+            it.copy(
+                batchTextInput = rawText,
+                parsedBatchUrls = urls,
+                batchCompleted = false,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun startBatchImport() {
+        val state = _uiState.value
+        val urls = state.parsedBatchUrls
+        if (urls.isEmpty() || state.isBatchDownloading) return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBatchDownloading = true,
+                    batchTotalCount = urls.size,
+                    batchCurrentIndex = 0,
+                    batchCurrentUrl = "",
+                    batchSucceededTracks = emptyList(),
+                    batchFailedItems = emptyList(),
+                    batchCompleted = false,
+                    errorMessage = null
+                )
+            }
+
+            val succeeded = mutableListOf<TrackEntity>()
+            val failed = mutableListOf<BatchFailure>()
+
+            for ((index, url) in urls.withIndex()) {
+                _uiState.update {
+                    it.copy(
+                        batchCurrentIndex = index + 1,
+                        batchCurrentUrl = url,
+                        downloadProgress = DownloadProgress(
+                            stage = DownloadStage.DOWNLOADING_AUDIO,
+                            progressPercent = (index.toFloat() / urls.size.toFloat()),
+                            message = "Descargando ${index + 1} de ${urls.size}..."
+                        )
+                    )
+                }
+
+                val result = audioRepository.importAudio(
+                    url = url,
+                    customTitle = null,
+                    targetFolder = state.selectedFolder,
+                    onProgress = { /* Keep batch progress clean */ }
+                )
+
+                result.onSuccess { track ->
+                    succeeded.add(track)
+                    _uiState.update { it.copy(batchSucceededTracks = succeeded.toList()) }
+                }.onFailure { error ->
+                    failed.add(BatchFailure(url = url, reason = error.message ?: "Error desconocido"))
+                    _uiState.update { it.copy(batchFailedItems = failed.toList()) }
+                }
+            }
+
+            _uiState.update {
+                it.copy(
+                    isBatchDownloading = false,
+                    batchCompleted = true,
+                    downloadProgress = null
+                )
+            }
+        }
+    }
+
+    fun clearBatch() {
+        _uiState.update {
+            it.copy(
+                batchTextInput = "",
+                parsedBatchUrls = emptyList(),
+                isBatchDownloading = false,
+                batchTotalCount = 0,
+                batchCurrentIndex = 0,
+                batchCurrentUrl = "",
+                batchSucceededTracks = emptyList(),
+                batchFailedItems = emptyList(),
+                batchCompleted = false,
+                errorMessage = null
+            )
+        }
+    }
+
     fun clearImport() {
-        _uiState.update { ImportUiState() }
+        _uiState.update { ImportUiState(importMode = it.importMode) }
     }
 
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
     }
 }
-
-

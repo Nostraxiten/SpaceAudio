@@ -7,17 +7,25 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import com.spaceaudio.app.MainActivity
 import com.spaceaudio.app.R
 import com.spaceaudio.app.SpaceAudioApplication
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
 class MusicService : MediaSessionService() {
@@ -38,7 +46,14 @@ class MusicService : MediaSessionService() {
 
         val app = application as SpaceAudioApplication
         val playerController = app.appContainer.playerController
+        val audioRepository = app.appContainer.audioRepository
         val basePlayer = playerController.exoPlayer
+        val favoriteCommand = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
+        val favoriteButton = CommandButton.Builder()
+            .setDisplayName("Favorito")
+            .setIconResId(android.R.drawable.btn_star_big_on)
+            .setSessionCommand(favoriteCommand)
+            .build()
 
         // Forward player commands so lock screen & notification controls
         // always have Next / Previous enabled and routed to PlayerController
@@ -90,6 +105,37 @@ class MusicService : MediaSessionService() {
         )
 
         val callback = object : MediaSession.Callback {
+            override fun onConnect(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo
+            ): MediaSession.ConnectionResult {
+                val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                    .buildUpon()
+                    .add(favoriteCommand)
+                    .build()
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailableSessionCommands(sessionCommands)
+                    .build()
+            }
+
+            override fun onCustomCommand(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                customCommand: SessionCommand,
+                args: Bundle
+            ): ListenableFuture<SessionResult> {
+                if (customCommand.customAction == ACTION_TOGGLE_FAVORITE) {
+                    val current = playerController.playerState.value.currentTrack
+                    if (current != null) {
+                        CoroutineScope(Dispatchers.IO).launch {
+                            audioRepository.setFavorite(current.id, !current.isFavorite)
+                        }
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                return super.onCustomCommand(session, controller, customCommand, args)
+            }
+
             override fun onPlayerCommandRequest(
                 session: MediaSession,
                 controller: MediaSession.ControllerInfo,
@@ -114,6 +160,7 @@ class MusicService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, forwardingPlayer)
             .setSessionActivity(pendingIntent)
             .setCallback(callback)
+            .setCustomLayout(listOf(favoriteButton))
             .build()
     }
 
@@ -148,5 +195,6 @@ class MusicService : MediaSessionService() {
     companion object {
         const val CHANNEL_ID = "space_audio_playback_channel"
         const val NOTIFICATION_ID = 1001
+        const val ACTION_TOGGLE_FAVORITE = "com.spaceaudio.app.ACTION_TOGGLE_FAVORITE"
     }
 }

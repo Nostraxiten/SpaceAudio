@@ -2,24 +2,25 @@ package com.spaceaudio.app.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val SpaceBlack = Color(0xFF0B0E14)
-val SpaceDarkBg = Color(0xFF0F131C)
-val SpaceCardBg = Color(0xFF161B26)
-val SpaceCardBorder = Color(0xFF242C3E)
-val SpaceSurfaceSubtle = Color(0xFF1D2331)
+// Spotify-inspired dark palette
+val SpaceBlack = Color(0xFF000000)
+val SpaceDarkBg = Color(0xFF121212)
+val SpaceCardBg = Color(0xFF181818)
+val SpaceCardBorder = Color(0xFF282828)
+val SpaceSurfaceSubtle = Color(0xFF242424)
 
-val NeonCyan = Color(0xFF00E5FF)
-val NeonCyanSubtle = Color(0x3300E5FF)
-val NebulaViolet = Color(0xFF9D4EDD)
-val NebulaVioletSubtle = Color(0x339D4EDD)
-val ElectricEmerald = Color(0xFF00E676)
-val PlasmaAmber = Color(0xFFFF9100)
-val LaserPink = Color(0xFFFF4081)
+val NeonCyan = Color(0xFF1DB954)        // Spotify Green primary accent
+val NeonCyanSubtle = Color(0x331DB954)
+val NebulaViolet = Color(0xFF535353)    // Neutral dark accent
+val NebulaVioletSubtle = Color(0x33535353)
+val ElectricEmerald = Color(0xFF1ED760) // Spotify Bright Green
+val PlasmaAmber = Color(0xFFFFB74D)
+val LaserPink = Color(0xFFE91E63)
 
-val TextPrimary = Color(0xFFF0F4F8)
-val TextSecondary = Color(0xFF94A3B8)
-val TextMuted = Color(0xFF64748B)
+val TextPrimary = Color(0xFFFFFFFF)
+val TextSecondary = Color(0xFFB3B3B3)
+val TextMuted = Color(0xFF727272)
 
-val NewBadgeBg = Color(0xFF00E5FF)
-val NewBadgeText = Color(0xFF0B0E14)
-val NewBadgeGlow = Color(0x6600E5FF)
+val NewBadgeBg = Color(0xFF1DB954)
+val NewBadgeText = Color(0xFF000000)
+val NewBadgeGlow = Color(0x661DB954)
