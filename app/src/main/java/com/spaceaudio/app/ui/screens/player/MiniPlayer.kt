@@ -2,6 +2,7 @@ package com.spaceaudio.app.ui.screens.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,10 +23,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,10 +52,12 @@ fun MiniPlayer(
     playerState: PlayerState,
     onPlayPause: () -> Unit,
     onSkipNext: () -> Unit,
+    onSkipPrevious: () -> Unit = {},
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val track = playerState.currentTrack ?: return
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
 
     Box(
         modifier = modifier
@@ -58,6 +66,21 @@ fun MiniPlayer(
             .shadow(16.dp, RoundedCornerShape(16.dp), spotColor = NeonCyan.copy(alpha = 0.3f))
             .clip(RoundedCornerShape(16.dp))
             .background(SpaceCardBg.copy(alpha = 0.95f))
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragOffsetX = 0f },
+                    onHorizontalDrag = { _, dragAmount -> dragOffsetX += dragAmount },
+                    onDragEnd = {
+                        if (dragOffsetX < -60f) {
+                            onSkipNext()
+                        } else if (dragOffsetX > 60f) {
+                            onSkipPrevious()
+                        }
+                        dragOffsetX = 0f
+                    },
+                    onDragCancel = { dragOffsetX = 0f }
+                )
+            }
             .clickable(onClick = onClick)
     ) {
         Column {

@@ -427,7 +427,13 @@ fun ImportAudioScreen(
                         ) {
                             Column {
                                 Text(
-                                    text = "Lista completada: ${uiState.batchSucceededTracks.size} guardadas, ${uiState.batchFailedItems.size} fallidas",
+                                    text = buildString {
+                                        append("Lista completada: ${uiState.batchSucceededTracks.size} nuevas")
+                                        if (uiState.batchSkippedCount > 0) {
+                                            append(", ${uiState.batchSkippedCount} saltadas")
+                                        }
+                                        append(", ${uiState.batchFailedItems.size} fallidas")
+                                    },
                                     color = TextPrimary,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold

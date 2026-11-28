@@ -51,4 +51,8 @@ interface AudioRepository {
     suspend fun createFolder(name: String): Result<FolderEntity>
     suspend fun moveTrackToFolder(trackId: Long, folderName: String)
     suspend fun deleteFolder(folderName: String)
+    suspend fun getExistingOriginalUrls(): Set<String>
+    suspend fun getAllTracksOnce(): List<TrackEntity>
+    suspend fun insertRestoredTrack(track: TrackEntity): Long
+    suspend fun saveFavoritesToFolder(folderName: String = "Favoritas"): Int
 }

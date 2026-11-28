@@ -1,0 +1,214 @@
+package com.spaceaudio.app.data.storage
+
+import com.spaceaudio.app.data.local.entity.TrackEntity
+import com.spaceaudio.app.data.repository.AudioRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/**
+ * Exports all SpaceAudio tracks + metadata into a portable .zip archive
+ * and restores tracks into Room + local storage from any .zip archive.
+ */
+object ZipBackupManager {
+
+    private const val MANIFEST_NAME = "spaceaudio_manifest.json"
+    private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "ogg", "flac", "wav")
+
+    suspend fun exportToZip(
+        outputStream: OutputStream,
+        tracks: List<TrackEntity>
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val manifest = JSONArray()
+            val usedEntryNames = HashSet<String>()
+            var exportedCount = 0
+
+            ZipOutputStream(BufferedOutputStream(outputStream)).use { zos ->
+                for (track in tracks) {
+                    val file = File(track.filePath)
+                    if (!file.isFile || file.length() == 0L) continue
+
+                    var entryFileName = file.name
+                    var suffix = 1
+                    while (!usedEntryNames.add(entryFileName)) {
+                        val base = file.nameWithoutExtension
+                        val ext = file.extension.ifBlank { "mp3" }
+                        entryFileName = "${base}_$suffix.$ext"
+                        suffix++
+                    }
+
+                    val entryPath = "audio/$entryFileName"
+                    zos.putNextEntry(ZipEntry(entryPath))
+                    file.inputStream().use { input ->
+                        input.copyTo(zos, bufferSize = 16 * 1024)
+                    }
+                    zos.closeEntry()
+
+                    manifest.put(
+                        JSONObject().apply {
+                            put("entryPath", entryPath)
+                            put("fileName", entryFileName)
+                            put("title", track.title)
+                            put("artist", track.artist)
+                            put("album", track.album)
+                            put("durationMs", track.durationMs)
+                            put("mimeType", track.mimeType)
+                            put("originalUrl", track.originalUrl ?: "")
+                            put("sourceProvider", track.sourceProvider)
+                            put("folderName", track.folderName)
+                            put("addedTimestamp", track.addedTimestamp)
+                            put("isFavorite", track.isFavorite)
+                            put("playCount", track.playCount)
+                        }
+                    )
+                    exportedCount++
+                }
+
+                zos.putNextEntry(ZipEntry(MANIFEST_NAME))
+                zos.write(manifest.toString(2).toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+
+            exportedCount
+        }
+    }
+
+    suspend fun importFromZip(
+        inputStream: InputStream,
+        audioRepository: AudioRepository,
+        localStorageManager: LocalStorageManager,
+        cacheDir: File
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        val tempDir = File(cacheDir, "zip_restore_${System.currentTimeMillis()}").apply { mkdirs() }
+        try {
+            val extractedFiles = mutableMapOf<String, File>()
+            var manifestJson: String? = null
+
+            ZipInputStream(BufferedInputStream(inputStream)).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory) {
+                        val safeName = entry.name.replace("\\", "/")
+                        if (safeName == MANIFEST_NAME) {
+                            manifestJson = zis.readBytes().toString(Charsets.UTF_8)
+                        } else {
+                            val baseName = File(safeName).name
+                            val ext = baseName.substringAfterLast('.', "").lowercase()
+                            if (ext in AUDIO_EXTENSIONS && baseName.isNotBlank()) {
+                                val outFile = uniqueFile(tempDir, baseName)
+                                outFile.outputStream().use { fos ->
+                                    zis.copyTo(fos, bufferSize = 16 * 1024)
+                                }
+                                extractedFiles[safeName] = outFile
+                                extractedFiles[baseName] = outFile
+                            }
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+
+            val manifestByEntry = mutableMapOf<String, JSONObject>()
+            manifestJson?.let { raw ->
+                runCatching {
+                    val arr = JSONArray(raw)
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        val ep = obj.optString("entryPath", "")
+                        val fn = obj.optString("fileName", "")
+                        if (ep.isNotBlank()) manifestByEntry[ep] = obj
+                        if (fn.isNotBlank()) manifestByEntry[fn] = obj
+                    }
+                }
+            }
+
+            val processedTempFiles = HashSet<File>()
+            var restoredCount = 0
+
+            // Restore manifest-backed tracks first, then any standalone audio files
+            val orderedFiles = extractedFiles.values.distinct()
+            for (tempFile in orderedFiles) {
+                if (!processedTempFiles.add(tempFile)) continue
+                val meta = manifestByEntry["audio/${tempFile.name}"] ?: manifestByEntry[tempFile.name]
+
+                val folderName = meta?.optString("folderName", "Downloads")?.ifBlank { "Downloads" } ?: "Downloads"
+                val destDir = if (folderName.equals("Downloads", ignoreCase = true)) {
+                    localStorageManager.getDownloadsDirectory()
+                } else {
+                    audioRepository.createFolder(folderName)
+                    localStorageManager.getOrCreateFolder(folderName)
+                }
+
+                val destFile = uniqueFile(destDir, tempFile.name)
+                tempFile.copyTo(destFile, overwrite = true)
+
+                val mediaInfo = localStorageManager.extractMediaInfo(destFile)
+                val now = System.currentTimeMillis()
+                val title = meta?.optString("title", "")?.ifBlank { null }
+                    ?: mediaInfo.title
+                    ?: destFile.nameWithoutExtension
+                val artist = meta?.optString("artist", "")?.ifBlank { null }
+                    ?: mediaInfo.artist
+                    ?: "SpaceAudio"
+                val album = meta?.optString("album", "")?.ifBlank { null }
+                    ?: mediaInfo.album
+                    ?: "SpaceAudio"
+                val durationMs = meta?.optLong("durationMs", 0L)?.takeIf { it > 0 } ?: mediaInfo.durationMs
+                val originalUrl = meta?.optString("originalUrl", "")?.ifBlank { null }
+                val sourceProvider = meta?.optString("sourceProvider", "zip_import")?.ifBlank { "zip_import" } ?: "zip_import"
+                val isFavorite = meta?.optBoolean("isFavorite", false) ?: false
+                val addedTs = meta?.optLong("addedTimestamp", now)?.takeIf { it > 0 } ?: now
+                val playCount = meta?.optInt("playCount", 0) ?: 0
+
+                val entity = TrackEntity(
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    durationMs = durationMs,
+                    filePath = destFile.absolutePath,
+                    fileSize = destFile.length(),
+                    mimeType = meta?.optString("mimeType", "audio/mpeg") ?: "audio/mpeg",
+                    originalUrl = originalUrl,
+                    sourceProvider = sourceProvider,
+                    folderName = folderName,
+                    addedTimestamp = addedTs,
+                    isNewUntilTimestamp = now + (5 * 60 * 1000L),
+                    isFavorite = isFavorite,
+                    playCount = playCount
+                )
+                audioRepository.insertRestoredTrack(entity)
+                restoredCount++
+            }
+
+            Result.success(restoredCount)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    private fun uniqueFile(dir: File, filename: String): File {
+        val candidate = File(dir, filename)
+        if (!candidate.exists()) return candidate
+        val base = filename.substringBeforeLast('.')
+        val ext = filename.substringAfterLast('.', "")
+        var idx = 1
+        while (true) {
+            val next = File(dir, if (ext.isNotBlank()) "${base}_$idx.$ext" else "${base}_$idx")
+            if (!next.exists()) return next
+            idx++
+        }
+    }
+}
