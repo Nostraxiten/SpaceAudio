@@ -8,6 +8,8 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,10 +32,14 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.MusicOff
+import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedButton
@@ -61,6 +67,8 @@ import androidx.compose.ui.unit.sp
 import com.spaceaudio.app.data.local.entity.FolderEntity
 import com.spaceaudio.app.data.local.entity.TrackEntity
 import com.spaceaudio.app.data.repository.AudioRepository
+import com.spaceaudio.app.data.storage.LocalStorageManager
+import com.spaceaudio.app.data.storage.ZipBackupManager
 import com.spaceaudio.app.player.PlayerState
 import com.spaceaudio.app.ui.components.NeonButton
 import com.spaceaudio.app.ui.components.TrackItem
@@ -94,8 +102,55 @@ fun FoldersScreen(
     var selectedFolder by remember { mutableStateOf<String?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
+    var folderToDelete by remember { mutableStateOf<FolderEntity?>(null) }
+    var isZipBusy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val localStorageManager = remember { LocalStorageManager(context) }
+
+    val exportZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                isZipBusy = true
+                val tracks = audioRepository.getAllTracksOnce()
+                val res = context.contentResolver.openOutputStream(uri)?.use { out ->
+                    ZipBackupManager.exportToZip(out, tracks)
+                } ?: Result.failure(IllegalStateException("No se pudo abrir el archivo de destino"))
+                isZipBusy = false
+                res.onSuccess { count ->
+                    Toast.makeText(context, "Exportadas $count canciones a .zip", Toast.LENGTH_LONG).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, "Error al exportar: ${err.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    val importZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                isZipBusy = true
+                val res = context.contentResolver.openInputStream(uri)?.use { input ->
+                    ZipBackupManager.importFromZip(
+                        inputStream = input,
+                        audioRepository = audioRepository,
+                        localStorageManager = localStorageManager,
+                        cacheDir = context.cacheDir
+                    )
+                } ?: Result.failure(IllegalStateException("No se pudo leer el archivo .zip"))
+                isZipBusy = false
+                res.onSuccess { count ->
+                    Toast.makeText(context, "Restauradas $count canciones desde .zip", Toast.LENGTH_LONG).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, "Error al importar .zip: ${err.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
 
     val displayFolders = if (folders.isNotEmpty()) {
         val hasDownloads = folders.any { it.name.equals("Downloads", ignoreCase = true) }
@@ -240,7 +295,75 @@ fun FoldersScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Quick Actions: Export ZIP, Import ZIP, Save Favorites Folder
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ElevatedButton(
+                    onClick = {
+                        exportZipLauncher.launch("SpaceAudio_Backup_${System.currentTimeMillis() / 1000}.zip")
+                    },
+                    enabled = !isZipBusy,
+                    colors = ButtonDefaults.elevatedButtonColors(
+                        containerColor = SpaceCardBg,
+                        contentColor = NeonCyan
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(imageVector = Icons.Default.FolderZip, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Exportar .zip", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+
+                ElevatedButton(
+                    onClick = {
+                        importZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
+                    },
+                    enabled = !isZipBusy,
+                    colors = ButtonDefaults.elevatedButtonColors(
+                        containerColor = SpaceCardBg,
+                        contentColor = ElectricEmerald
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(imageVector = Icons.Default.Unarchive, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Importar .zip", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            ElevatedButton(
+                onClick = {
+                    scope.launch {
+                        val savedCount = audioRepository.saveFavoritesToFolder("Favoritas")
+                        val msg = if (savedCount > 0) {
+                            "$savedCount favoritas guardadas en carpeta Favoritas"
+                        } else {
+                            "No tienes canciones marcadas como favoritas"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                colors = ButtonDefaults.elevatedButtonColors(
+                    containerColor = LaserPink.copy(alpha = 0.15f),
+                    contentColor = LaserPink
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(imageVector = Icons.Default.Favorite, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Guardar Favoritas en carpeta", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
 
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -249,7 +372,10 @@ fun FoldersScreen(
                 items(displayFolders) { folder ->
                     FolderCard(
                         folder = folder,
-                        onClick = { selectedFolder = folder.name }
+                        onClick = { selectedFolder = folder.name },
+                        onDelete = if (!folder.name.equals("Downloads", ignoreCase = true)) {
+                            { folderToDelete = folder }
+                        } else null
                     )
                 }
             }
@@ -307,12 +433,47 @@ fun FoldersScreen(
             }
         )
     }
+    // Delete Folder Confirmation Dialog
+    folderToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { folderToDelete = null },
+            containerColor = SpaceCardBg,
+            title = {
+                Text("Eliminar carpeta", color = TextPrimary, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    "¿Eliminar la carpeta \"${target.name}\"? Sus canciones se moverán a Downloads para no perderlas.",
+                    color = TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            audioRepository.deleteFolder(target.name)
+                            folderToDelete = null
+                        }
+                    }
+                ) {
+                    Text("Eliminar", color = LaserPink, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { folderToDelete = null }) {
+                    Text("Cancelar", color = TextSecondary)
+                }
+            }
+        )
+    }
 }
 
 @Composable
 fun FolderCard(
     folder: FolderEntity,
     onClick: () -> Unit,
+    onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isDownloads = folder.name.equals("Downloads", ignoreCase = true)
@@ -357,6 +518,20 @@ fun FolderCard(
                 fontSize = 12.sp,
                 maxLines = 1
             )
+        }
+
+        if (onDelete != null) {
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.DeleteOutline,
+                    contentDescription = "Eliminar carpeta",
+                    tint = LaserPink,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
 
         Icon(

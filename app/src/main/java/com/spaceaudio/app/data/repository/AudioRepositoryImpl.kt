@@ -221,10 +221,36 @@ class AudioRepositoryImpl(
     }
 
     override suspend fun deleteFolder(folderName: String) = withContext(Dispatchers.IO) {
+        if (folderName.equals("Downloads", ignoreCase = true)) return@withContext
+        trackDao.moveTracksBetweenFolders(folderName, "Downloads")
         val folder = folderDao.getFolderByName(folderName)
         if (folder != null) {
             folderDao.deleteFolder(folder)
         }
+    }
+
+    override suspend fun getExistingOriginalUrls(): Set<String> = withContext(Dispatchers.IO) {
+        trackDao.getAllOriginalUrls().toSet()
+    }
+
+    override suspend fun getAllTracksOnce(): List<TrackEntity> = withContext(Dispatchers.IO) {
+        trackDao.getAllTracksOnce()
+    }
+
+    override suspend fun insertRestoredTrack(track: TrackEntity): Long = withContext(Dispatchers.IO) {
+        val existing = trackDao.getTrackByPath(track.filePath)
+        if (existing != null) return@withContext existing.id
+        trackDao.insertTrack(track)
+    }
+
+    override suspend fun saveFavoritesToFolder(folderName: String): Int = withContext(Dispatchers.IO) {
+        val favorites = trackDao.getFavoriteTracksOnce()
+        if (favorites.isEmpty()) return@withContext 0
+        createFolder(folderName)
+        favorites.forEach { track ->
+            trackDao.updateTrackFolder(track.id, folderName)
+        }
+        favorites.size
     }
 }
 

@@ -48,6 +48,7 @@ data class ImportUiState(
     val batchCurrentIndex: Int = 0,
     val batchCurrentUrl: String = "",
     val batchSucceededTracks: List<TrackEntity> = emptyList(),
+    val batchSkippedCount: Int = 0,
     val batchFailedItems: List<BatchFailure> = emptyList(),
     val batchCompleted: Boolean = false
 )
@@ -217,16 +218,38 @@ class ImportAudioViewModel(
                     batchCurrentIndex = 0,
                     batchCurrentUrl = "",
                     batchSucceededTracks = emptyList(),
+                    batchSkippedCount = 0,
                     batchFailedItems = emptyList(),
                     batchCompleted = false,
                     errorMessage = null
                 )
             }
 
+            val existingUrls = audioRepository.getExistingOriginalUrls().toMutableSet()
             val succeeded = mutableListOf<TrackEntity>()
             val failed = mutableListOf<BatchFailure>()
+            var skippedCount = 0
 
             for ((index, url) in urls.withIndex()) {
+                val normalizedUrl = when {
+                    TikTokUrlParser.isTikTokUrl(url) -> TikTokUrlParser.normalize(url)
+                    YouTubeUrlParser.extractVideoId(url) != null -> YouTubeUrlParser.normalize(url)
+                    else -> url.trim()
+                }
+
+                // Skip songs already downloaded in Room (deduplicate by originalUrl)
+                if (url in existingUrls || normalizedUrl in existingUrls) {
+                    skippedCount++
+                    _uiState.update {
+                        it.copy(
+                            batchCurrentIndex = index + 1,
+                            batchCurrentUrl = "Saltada (ya existe): $url",
+                            batchSkippedCount = skippedCount
+                        )
+                    }
+                    continue
+                }
+
                 _uiState.update {
                     it.copy(
                         batchCurrentIndex = index + 1,
@@ -248,6 +271,9 @@ class ImportAudioViewModel(
 
                 result.onSuccess { track ->
                     succeeded.add(track)
+                    existingUrls.add(url)
+                    existingUrls.add(normalizedUrl)
+                    track.originalUrl?.let { existingUrls.add(it) }
                     _uiState.update { it.copy(batchSucceededTracks = succeeded.toList()) }
                 }.onFailure { error ->
                     failed.add(BatchFailure(url = url, reason = error.message ?: "Error desconocido"))
@@ -275,6 +301,7 @@ class ImportAudioViewModel(
                 batchCurrentIndex = 0,
                 batchCurrentUrl = "",
                 batchSucceededTracks = emptyList(),
+                batchSkippedCount = 0,
                 batchFailedItems = emptyList(),
                 batchCompleted = false,
                 errorMessage = null

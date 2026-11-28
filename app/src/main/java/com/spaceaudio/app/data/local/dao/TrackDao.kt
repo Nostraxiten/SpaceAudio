@@ -15,6 +15,18 @@ interface TrackDao {
     @Query("SELECT * FROM tracks ORDER BY addedTimestamp DESC")
     fun getAllTracks(): Flow<List<TrackEntity>>
 
+    @Query("SELECT * FROM tracks ORDER BY addedTimestamp ASC")
+    suspend fun getAllTracksOnce(): List<TrackEntity>
+
+    @Query("SELECT DISTINCT originalUrl FROM tracks WHERE originalUrl IS NOT NULL")
+    suspend fun getAllOriginalUrls(): List<String>
+
+    @Query("SELECT * FROM tracks WHERE isFavorite = 1")
+    suspend fun getFavoriteTracksOnce(): List<TrackEntity>
+
+    @Query("UPDATE tracks SET folderName = :toFolder WHERE folderName = :fromFolder")
+    suspend fun moveTracksBetweenFolders(fromFolder: String, toFolder: String)
+
     @Query("SELECT * FROM tracks WHERE folderName = :folderName ORDER BY addedTimestamp DESC")
     fun getTracksByFolder(folderName: String): Flow<List<TrackEntity>>
 

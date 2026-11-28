@@ -183,7 +183,7 @@ fun LibraryScreen(
         // Filter Chips (All, Downloads, Favorites)
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 8.dp)
+            contentPadding = PaddingValues(bottom = 6.dp)
         ) {
             item {
                 FilterChip(
@@ -248,6 +248,27 @@ fun LibraryScreen(
                         containerColor = SpaceCardBg,
                         labelColor = TextSecondary,
                         iconColor = TextMuted
+                    )
+                )
+            }
+        }
+
+        // Sort Order Chips (Recientes, Antiguas, A-Z, Z-A)
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(bottom = 8.dp)
+        ) {
+            items(LibrarySortOrder.entries) { order ->
+                val selected = uiState.sortOrder == order
+                FilterChip(
+                    selected = selected,
+                    onClick = { viewModel.onSortOrderSelected(order) },
+                    label = { Text(order.label, fontSize = 11.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = NeonCyan.copy(alpha = 0.18f),
+                        selectedLabelColor = NeonCyan,
+                        containerColor = SpaceSurfaceSubtle,
+                        labelColor = TextMuted
                     )
                 )
             }
