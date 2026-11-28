@@ -89,6 +89,7 @@ fun FullPlayerScreen(
     onSpeedChange: (Float) -> Unit,
     onTrackSelect: (TrackEntity) -> Unit,
     onRemoveFromQueue: (Int) -> Unit,
+    onReorderQueue: (Int, Int) -> Unit = { _, _ -> },
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -424,6 +425,7 @@ fun FullPlayerScreen(
                 showQueueSheet = false
             },
             onRemoveFromQueue = onRemoveFromQueue,
+            onReorderQueue = onReorderQueue,
             onDismiss = { showQueueSheet = false }
         )
     }

@@ -270,6 +270,7 @@ fun MainAppScreen(
                 onSpeedChange = { speed -> playerController.setPlaybackSpeed(speed) },
                 onTrackSelect = { track -> playerController.playTrack(track, playerState.queue) },
                 onRemoveFromQueue = { index -> playerController.removeFromQueue(index) },
+                onReorderQueue = { from, to -> playerController.reorderQueue(from, to) },
                 onDismiss = { isFullPlayerExpanded = false }
             )
         }
