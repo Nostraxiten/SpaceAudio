@@ -1,5 +1,13 @@
 package com.spaceaudio.app.ui.screens.folders
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +32,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MusicOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -45,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,6 +77,7 @@ import com.spaceaudio.app.ui.theme.TextMuted
 import com.spaceaudio.app.ui.theme.TextPrimary
 import com.spaceaudio.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
+import java.io.File
 
 @Composable
 fun FoldersScreen(
@@ -84,6 +95,7 @@ fun FoldersScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     val displayFolders = if (folders.isNotEmpty()) {
         val hasDownloads = folders.any { it.name.equals("Downloads", ignoreCase = true) }
@@ -115,7 +127,7 @@ fun FoldersScreen(
                     Icon(imageVector = Icons.Default.ArrowBack, contentDescription = "Back", tint = TextPrimary)
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = currentFolder,
                         style = MaterialTheme.typography.headlineMedium.copy(
@@ -126,6 +138,15 @@ fun FoldersScreen(
                     Text(
                         text = "${folderTracks.size} canciones en esta carpeta",
                         style = MaterialTheme.typography.bodyMedium.copy(color = TextSecondary)
+                    )
+                }
+                IconButton(
+                    onClick = { openFolderInSystem(context, currentFolder) }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FolderOpen,
+                        contentDescription = "Abrir carpeta en archivos",
+                        tint = NeonCyan
                     )
                 }
             }
@@ -191,20 +212,31 @@ fun FoldersScreen(
                     )
                 }
 
-                ElevatedButton(
-                    onClick = {
-                        newFolderName = ""
-                        showCreateDialog = true
-                    },
-                    colors = ButtonDefaults.elevatedButtonColors(
-                        containerColor = NeonCyan,
-                        contentColor = SpaceBlack
-                    ),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Nueva", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconButton(
+                        onClick = { openFolderInSystem(context, "Downloads") }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FolderOpen,
+                            contentDescription = "Abrir carpeta de descargas",
+                            tint = NeonCyan
+                        )
+                    }
+                    ElevatedButton(
+                        onClick = {
+                            newFolderName = ""
+                            showCreateDialog = true
+                        },
+                        colors = ButtonDefaults.elevatedButtonColors(
+                            containerColor = NeonCyan,
+                            contentColor = SpaceBlack
+                        ),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Nueva", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
                 }
             }
 
@@ -332,5 +364,60 @@ fun FolderCard(
             contentDescription = null,
             tint = TextMuted
         )
+    }
+}
+
+private fun openFolderInSystem(context: Context, folderName: String) {
+    val dir = if (folderName.equals("Downloads", ignoreCase = true)) {
+        context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?: File(context.filesDir, "downloads")
+    } else {
+        val base = context.getExternalFilesDir(null) ?: context.filesDir
+        File(base, folderName)
+    }
+    if (!dir.exists()) dir.mkdirs()
+
+    val absPath = dir.absolutePath
+    val primaryMarker = "/storage/emulated/0/"
+    val relativePath = if (absPath.startsWith(primaryMarker)) {
+        absPath.removePrefix(primaryMarker)
+    } else {
+        "Android/data/${context.packageName}/files/${if (folderName.equals("Downloads", true)) Environment.DIRECTORY_DOWNLOADS else folderName}"
+    }
+
+    // Try Android system Files app via DocumentsContract first
+    val opened = runCatching {
+        val docUri = DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents",
+            "primary:$relativePath"
+        )
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(docUri, "vnd.android.document/directory")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(intent)
+        true
+    }.getOrElse { false }
+
+    if (opened) return
+
+    // Fallback: try generic folder intent (supported by some file managers like MIUI / Solid Explorer)
+    val openedFallback = runCatching {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse(absPath), "resource/folder")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        true
+    }.getOrElse { false }
+
+    if (!openedFallback) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("SpaceAudio Folder", absPath))
+        Toast.makeText(
+            context,
+            "Ruta copiada al portapapeles:\n$absPath",
+            Toast.LENGTH_LONG
+        ).show()
     }
 }
