@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -16,6 +17,7 @@ import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.MediaStyleNotificationHelper
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
@@ -46,13 +48,12 @@ class MusicService : MediaSessionService() {
 
         val app = application as SpaceAudioApplication
         val playerController = app.appContainer.playerController
-        val audioRepository = app.appContainer.audioRepository
         val basePlayer = playerController.exoPlayer
-        val favoriteCommand = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
-        val favoriteButton = CommandButton.Builder()
-            .setDisplayName("Favorito")
-            .setIconResId(android.R.drawable.btn_star_big_on)
-            .setSessionCommand(favoriteCommand)
+        val randomCommand = SessionCommand(ACTION_PLAY_RANDOM, Bundle.EMPTY)
+        val randomButton = CommandButton.Builder()
+            .setDisplayName("Aleatoria")
+            .setIconResId(R.drawable.ic_shuffle)
+            .setSessionCommand(randomCommand)
             .build()
 
         // Forward player commands so lock screen & notification controls
@@ -117,7 +118,7 @@ class MusicService : MediaSessionService() {
             ): MediaSession.ConnectionResult {
                 val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                     .buildUpon()
-                    .add(favoriteCommand)
+                    .add(randomCommand)
                     .build()
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(sessionCommands)
@@ -130,13 +131,8 @@ class MusicService : MediaSessionService() {
                 customCommand: SessionCommand,
                 args: Bundle
             ): ListenableFuture<SessionResult> {
-                if (customCommand.customAction == ACTION_TOGGLE_FAVORITE) {
-                    val current = playerController.playerState.value.currentTrack
-                    if (current != null) {
-                        CoroutineScope(Dispatchers.IO).launch {
-                            audioRepository.setFavorite(current.id, !current.isFavorite)
-                        }
-                    }
+                if (customCommand.customAction == ACTION_PLAY_RANDOM) {
+                    playerController.playRandomTrack()
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
                 return super.onCustomCommand(session, controller, customCommand, args)
@@ -163,11 +159,30 @@ class MusicService : MediaSessionService() {
             }
         }
 
-        mediaSession = MediaSession.Builder(this, forwardingPlayer)
+        val session = MediaSession.Builder(this, forwardingPlayer)
             .setSessionActivity(pendingIntent)
             .setCallback(callback)
-            .setCustomLayout(listOf(favoriteButton))
+            .setCustomLayout(listOf(randomButton))
             .build()
+        mediaSession = session
+        addSession(session)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        mediaSession?.let { session ->
+            val currentTrack = (application as SpaceAudioApplication)
+                .appContainer.playerController.playerState.value.currentTrack
+            val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(currentTrack?.title ?: "SpaceAudio")
+                .setContentText(currentTrack?.artist ?: "Reproduciendo")
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setStyle(MediaStyleNotificationHelper.MediaStyle(session))
+                .build()
+            startForeground(NOTIFICATION_ID, notification)
+        }
+        return super.onStartCommand(intent, flags, startId)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -201,6 +216,6 @@ class MusicService : MediaSessionService() {
     companion object {
         const val CHANNEL_ID = "space_audio_playback_channel"
         const val NOTIFICATION_ID = 1001
-        const val ACTION_TOGGLE_FAVORITE = "com.spaceaudio.app.ACTION_TOGGLE_FAVORITE"
+        const val ACTION_PLAY_RANDOM = "com.spaceaudio.app.ACTION_PLAY_RANDOM"
     }
 }

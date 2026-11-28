@@ -1,16 +1,21 @@
 package com.spaceaudio.app.player
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import com.spaceaudio.app.data.local.entity.TrackEntity
 import com.spaceaudio.app.player.service.MusicService
 import kotlinx.coroutines.CoroutineScope
@@ -37,10 +42,21 @@ class PlayerController(
     private var originalQueue: List<TrackEntity> = emptyList()
     private val shuffleHistory = ArrayDeque<Int>()
     private var positionTickerJob: Job? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
     var onTrackDurationDiscovered: ((trackId: Long, durationMs: Long) -> Unit)? = null
 
     init {
         setupPlayerListener()
+        connectMediaSessionService()
+    }
+
+    private fun connectMediaSessionService() {
+        try {
+            val sessionToken = SessionToken(context, ComponentName(context, MusicService::class.java))
+            controllerFuture = MediaController.Builder(context, sessionToken).buildAsync()
+        } catch (e: Exception) {
+            Log.w("PlayerController", "Could not bind MediaController to MusicService: ${e.message}")
+        }
     }
 
     private fun setupPlayerListener() {
@@ -190,12 +206,15 @@ class PlayerController(
         exoPlayer.prepare()
         exoPlayer.play()
 
-        // Ensure background / lock-screen notification service is running
+        // Ensure background / lock-screen notification service is running in foreground
+        if (controllerFuture == null) {
+            connectMediaSessionService()
+        }
         try {
             val serviceIntent = Intent(context, MusicService::class.java)
-            context.startService(serviceIntent)
+            ContextCompat.startForegroundService(context, serviceIntent)
         } catch (e: Exception) {
-            Log.w("PlayerController", "Could not start MusicService: ${e.message}")
+            Log.e("PlayerController", "Could not start MusicService in foreground: ${e.message}", e)
         }
     }
 
@@ -301,6 +320,27 @@ class PlayerController(
         }
     }
 
+    fun playRandomTrack() {
+        val state = _playerState.value
+        if (state.queue.isEmpty()) return
+        if (state.queue.size == 1) {
+            seekTo(0)
+            play()
+            return
+        }
+        val candidates = state.queue.indices.filter { it != state.currentIndex }
+        val randomIndex = if (candidates.isNotEmpty()) candidates.random() else 0
+        val randomTrack = state.queue.getOrNull(randomIndex) ?: return
+        _playerState.update {
+            it.copy(
+                currentTrack = randomTrack,
+                currentIndex = randomIndex,
+                isShuffleEnabled = true
+            )
+        }
+        playMediaItem(randomTrack)
+    }
+
     fun cycleRepeatMode() {
         val nextMode = _playerState.value.repeatMode.next()
         _playerState.update { it.copy(repeatMode = nextMode) }
@@ -378,6 +418,8 @@ class PlayerController(
 
     fun release() {
         stopPositionTicker()
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
         exoPlayer.release()
     }
 }
