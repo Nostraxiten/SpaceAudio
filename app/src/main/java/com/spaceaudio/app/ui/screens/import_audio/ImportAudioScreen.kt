@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
@@ -87,6 +88,8 @@ import com.spaceaudio.app.ui.theme.TextSecondary
 fun ImportAudioScreen(
     viewModel: ImportAudioViewModel,
     onPlayTrack: (TrackEntity) -> Unit,
+    onNavigateToLibrary: () -> Unit = {},
+    onPlayBatch: (List<TrackEntity>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -341,6 +344,74 @@ fun ImportAudioScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+
+                        // ── Live "ya puedes escuchar" banner ──────────────
+                        if (uiState.batchSucceededTracks.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(NeonCyan.copy(alpha = 0.10f))
+                                    .border(1.dp, NeonCyan.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "✓ ${uiState.batchSucceededTracks.size} canciones listas",
+                                            color = NeonCyan,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Puedes escucharlas mientras continúa la descarga",
+                                            color = TextSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        // Reproducir la primera guardada
+                                        IconButton(
+                                            onClick = {
+                                                onPlayBatch(uiState.batchSucceededTracks)
+                                            },
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(NeonCyan)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.PlayArrow,
+                                                contentDescription = "Reproducir canciones descargadas",
+                                                tint = Color.Black,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                        // Ir a la biblioteca
+                                        IconButton(
+                                            onClick = { onNavigateToLibrary() },
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(SpaceSurfaceSubtle)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.LibraryMusic,
+                                                contentDescription = "Ver en biblioteca",
+                                                tint = NeonCyan,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // Batch completed summary
@@ -363,12 +434,22 @@ fun ImportAudioScreen(
                                 )
                                 if (uiState.batchSucceededTracks.isNotEmpty()) {
                                     Spacer(modifier = Modifier.height(10.dp))
-                                    NeonButton(
-                                        text = "Reproducir primera canción",
-                                        onClick = { onPlayTrack(uiState.batchSucceededTracks.first()) },
-                                        icon = Icons.Default.PlayArrow,
-                                        accentColor = NeonCyan
-                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        NeonButton(
+                                            text = "▶ Reproducir todas",
+                                            onClick = { onPlayBatch(uiState.batchSucceededTracks) },
+                                            icon = Icons.Default.PlayArrow,
+                                            accentColor = NeonCyan,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        NeonButton(
+                                            text = "Biblioteca",
+                                            onClick = { onNavigateToLibrary() },
+                                            icon = Icons.Default.LibraryMusic,
+                                            accentColor = ElectricEmerald,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
                                 }
                             }
                         }

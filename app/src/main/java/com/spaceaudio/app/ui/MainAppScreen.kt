@@ -212,6 +212,17 @@ fun MainAppScreen(
                         onPlayTrack = { track ->
                             playerController.playTrack(track, listOf(track))
                             isFullPlayerExpanded = true
+                        },
+                        onNavigateToLibrary = {
+                            navController.navigate(Screen.Library.route) {
+                                popUpTo(Screen.Library.route) { inclusive = true }
+                            }
+                        },
+                        onPlayBatch = { tracks ->
+                            if (tracks.isNotEmpty()) {
+                                playerController.playTrack(tracks.first(), tracks)
+                                isFullPlayerExpanded = true
+                            }
                         }
                     )
                 }
