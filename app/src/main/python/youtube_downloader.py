@@ -8,6 +8,24 @@ from urllib.parse import urlparse
 
 import yt_dlp
 
+
+def warmup() -> str:
+    """
+    Pre-load the Python runtime and yt-dlp extractor registry so the first
+    real download does not pay the cold-start penalty.
+
+    Called from SpaceAudioApplication.onCreate() in a background coroutine.
+    Returns "ok" on success or an error message (never raises).
+    """
+    try:
+        # Instantiating YoutubeDL loads ALL extractors into memory.
+        # Using skip_download + quiet so it does nothing visible.
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True}):
+            pass
+        return "ok"
+    except Exception as e:
+        return f"warmup error: {e}"
+
 _MOBILE_UA = (
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
