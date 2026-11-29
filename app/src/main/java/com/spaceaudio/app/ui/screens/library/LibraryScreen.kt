@@ -1,5 +1,6 @@
 package com.spaceaudio.app.ui.screens.library
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,12 +21,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicOff
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -94,6 +98,13 @@ fun LibraryScreen(
     }
 
     var trackToEdit by remember { mutableStateOf<TrackEntity?>(null) }
+    var selectedTrackIds by remember { mutableStateOf(emptySet<Long>()) }
+    var showBulkDeleteConfirm by remember { mutableStateOf(false) }
+    val isSelectionMode = selectedTrackIds.isNotEmpty()
+
+    BackHandler(enabled = isSelectionMode) {
+        selectedTrackIds = emptySet()
+    }
 
     Column(
         modifier = modifier
@@ -101,45 +112,95 @@ fun LibraryScreen(
             .background(SpaceDarkBg)
             .padding(top = 20.dp, start = 16.dp, end = 16.dp)
     ) {
-        // Header (Spotify-style)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Tu Biblioteca",
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary
-                    )
-                )
-                Text(
-                    text = "${tracks.size} canciones offline",
-                    style = MaterialTheme.typography.bodyMedium.copy(color = TextSecondary)
-                )
-            }
-            if (tracks.isNotEmpty()) {
-                Button(
-                    onClick = { onTrackClick(tracks.first(), tracks) },
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = NeonCyan,
-                        contentColor = Color.Black
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
+        // Header (Spotify-style or Multi-Selection Action Bar)
+        if (isSelectionMode) {
+            val selectedTracks = tracks.filter { it.id in selectedTrackIds }
+            val allFavorites = selectedTracks.isNotEmpty() && selectedTracks.all { it.isFavorite }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(SpaceCardBg)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { selectedTrackIds = emptySet() }) {
+                        Icon(imageVector = Icons.Default.Close, contentDescription = "Cancelar", tint = TextPrimary)
+                    }
                     Text(
-                        text = "Reproducir",
+                        text = "${selectedTrackIds.size} selec.",
+                        color = TextPrimary,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
+                        fontSize = 15.sp
                     )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = {
+                        selectedTrackIds = if (selectedTrackIds.size == tracks.size) {
+                            emptySet()
+                        } else {
+                            tracks.map { it.id }.toSet()
+                        }
+                    }) {
+                        Icon(imageVector = Icons.Default.SelectAll, contentDescription = "Seleccionar todas", tint = NeonCyan)
+                    }
+                    IconButton(onClick = {
+                        viewModel.setFavorites(selectedTracks, !allFavorites)
+                        selectedTrackIds = emptySet()
+                    }) {
+                        Icon(
+                            imageVector = Icons.Default.Favorite,
+                            contentDescription = if (allFavorites) "Quitar favoritas" else "Marcar favoritas",
+                            tint = LaserPink
+                        )
+                    }
+                    IconButton(onClick = { showBulkDeleteConfirm = true }) {
+                        Icon(imageVector = Icons.Default.DeleteOutline, contentDescription = "Borrar seleccionadas", tint = LaserPink)
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Tu Biblioteca",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                    )
+                    Text(
+                        text = "${tracks.size} canciones offline",
+                        style = MaterialTheme.typography.bodyMedium.copy(color = TextSecondary)
+                    )
+                }
+                if (tracks.isNotEmpty()) {
+                    Button(
+                        onClick = { onTrackClick(tracks.first(), tracks) },
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = NeonCyan,
+                            contentColor = Color.Black
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Reproducir",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
                 }
             }
         }
@@ -330,11 +391,27 @@ fun LibraryScreen(
             ) {
                 items(tracks, key = { it.id }) { track ->
                     val isCurrent = playerState.currentTrack?.id == track.id
+                    val isSelected = track.id in selectedTrackIds
                     TrackItem(
                         track = track,
                         isCurrentTrack = isCurrent,
                         isPlaying = isCurrent && playerState.isPlaying,
-                        onClick = { onTrackClick(track, tracks) },
+                        isSelectionMode = isSelectionMode,
+                        isSelected = isSelected,
+                        onClick = {
+                            if (isSelectionMode) {
+                                selectedTrackIds = if (isSelected) {
+                                    selectedTrackIds - track.id
+                                } else {
+                                    selectedTrackIds + track.id
+                                }
+                            } else {
+                                onTrackClick(track, tracks)
+                            }
+                        },
+                        onLongClick = {
+                            selectedTrackIds = selectedTrackIds + track.id
+                        },
                         onToggleFavorite = { viewModel.toggleFavorite(track) },
                         onPlayNext = { onPlayNext(track) },
                         onAddToQueue = { onAddToQueue(track) },
@@ -399,6 +476,40 @@ fun LibraryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { trackToEdit = null }) {
+                    Text("Cancelar", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showBulkDeleteConfirm) {
+        val toDelete = tracks.filter { it.id in selectedTrackIds }
+        AlertDialog(
+            onDismissRequest = { showBulkDeleteConfirm = false },
+            containerColor = SpaceCardBg,
+            title = {
+                Text("Borrar ${toDelete.size} canciones", color = TextPrimary, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    "Se eliminarán ${toDelete.size} canciones de la biblioteca y del almacenamiento local.",
+                    color = TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteTracks(toDelete)
+                        selectedTrackIds = emptySet()
+                        showBulkDeleteConfirm = false
+                    }
+                ) {
+                    Text("Borrar", color = LaserPink, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkDeleteConfirm = false }) {
                     Text("Cancelar", color = TextSecondary)
                 }
             }

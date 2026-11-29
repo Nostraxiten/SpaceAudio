@@ -69,6 +69,7 @@ import com.spaceaudio.app.data.local.entity.FolderEntity
 import com.spaceaudio.app.data.local.entity.TrackEntity
 import com.spaceaudio.app.data.repository.AudioRepository
 import com.spaceaudio.app.data.storage.LocalStorageManager
+import com.spaceaudio.app.data.storage.ProfileManager
 import com.spaceaudio.app.data.storage.ZipBackupManager
 import com.spaceaudio.app.player.PlayerState
 import com.spaceaudio.app.ui.components.NeonButton
@@ -111,6 +112,9 @@ fun FoldersScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val localStorageManager = remember { LocalStorageManager(context) }
+    val profileManager = remember {
+        (context.applicationContext as com.spaceaudio.app.SpaceAudioApplication).appContainer.profileManager
+    }
 
     val exportZipLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
@@ -123,7 +127,7 @@ fun FoldersScreen(
                 zipProgressLabel = "Preparando archivos..."
                 val tracks = audioRepository.getAllTracksOnce()
                 val res = context.contentResolver.openOutputStream(uri)?.use { out ->
-                    ZipBackupManager.exportToZip(out, tracks) { current, total, name ->
+                    ZipBackupManager.exportToZip(out, tracks, profileManager) { current, total, name ->
                         zipProgressCurrent = current
                         zipProgressTotal = total
                         zipProgressLabel = name
@@ -150,7 +154,8 @@ fun FoldersScreen(
                         inputStream = input,
                         audioRepository = audioRepository,
                         localStorageManager = localStorageManager,
-                        cacheDir = context.cacheDir
+                        cacheDir = context.cacheDir,
+                        profileManager = profileManager
                     )
                 } ?: Result.failure(IllegalStateException("No se pudo leer el archivo .zip"))
                 isZipBusy = false

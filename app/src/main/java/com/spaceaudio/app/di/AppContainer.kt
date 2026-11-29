@@ -10,6 +10,7 @@ import com.spaceaudio.app.data.local.SpaceAudioDatabase
 import com.spaceaudio.app.data.repository.AudioRepository
 import com.spaceaudio.app.data.repository.AudioRepositoryImpl
 import com.spaceaudio.app.data.storage.LocalStorageManager
+import com.spaceaudio.app.data.storage.ProfileManager
 import com.spaceaudio.app.player.PlayerController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +24,10 @@ class AppContainer(private val context: Context) {
 
     val localStorageManager: LocalStorageManager by lazy {
         LocalStorageManager(context)
+    }
+
+    val profileManager: ProfileManager by lazy {
+        ProfileManager(context)
     }
 
     val audioSourceManager: AudioSourceManager by lazy {

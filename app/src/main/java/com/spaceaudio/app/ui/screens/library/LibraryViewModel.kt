@@ -89,6 +89,18 @@ class LibraryViewModel(
         }
     }
 
+    fun deleteTracks(tracks: List<TrackEntity>) {
+        viewModelScope.launch {
+            tracks.forEach { audioRepository.deleteTrack(it, deleteLocalFile = true) }
+        }
+    }
+
+    fun setFavorites(tracks: List<TrackEntity>, isFavorite: Boolean) {
+        viewModelScope.launch {
+            tracks.forEach { audioRepository.setFavorite(it.id, isFavorite) }
+        }
+    }
+
     fun updateTrackMetadata(trackId: Long, title: String, artist: String) {
         viewModelScope.launch {
             audioRepository.updateTrackMetadata(trackId, title, artist)

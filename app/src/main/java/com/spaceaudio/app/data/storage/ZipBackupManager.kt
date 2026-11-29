@@ -22,11 +22,14 @@ import java.util.zip.ZipOutputStream
 object ZipBackupManager {
 
     private const val MANIFEST_NAME = "spaceaudio_manifest.json"
+    private const val PROFILE_JSON_NAME = "profile.json"
+    private const val PROFILE_AVATAR_NAME = "profile_avatar.jpg"
     private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "ogg", "flac", "wav")
 
     suspend fun exportToZip(
         outputStream: OutputStream,
         tracks: List<TrackEntity>,
+        profileManager: ProfileManager? = null,
         onProgress: (current: Int, total: Int, currentName: String) -> Unit = { _, _, _ -> }
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
@@ -84,6 +87,19 @@ object ZipBackupManager {
                 zos.putNextEntry(ZipEntry(MANIFEST_NAME))
                 zos.write(manifest.toString(2).toByteArray(Charsets.UTF_8))
                 zos.closeEntry()
+
+                // Export local profile (name, theme color, avatar image)
+                profileManager?.let { pm ->
+                    zos.putNextEntry(ZipEntry(PROFILE_JSON_NAME))
+                    zos.write(pm.toJson().toString(2).toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+
+                    pm.getAvatarFile()?.let { avatar ->
+                        zos.putNextEntry(ZipEntry(PROFILE_AVATAR_NAME))
+                        avatar.inputStream().use { it.copyTo(zos, bufferSize = 16 * 1024) }
+                        zos.closeEntry()
+                    }
+                }
             }
 
             exportedCount
@@ -94,12 +110,15 @@ object ZipBackupManager {
         inputStream: InputStream,
         audioRepository: AudioRepository,
         localStorageManager: LocalStorageManager,
-        cacheDir: File
+        cacheDir: File,
+        profileManager: ProfileManager? = null
     ): Result<Int> = withContext(Dispatchers.IO) {
         val tempDir = File(cacheDir, "zip_restore_${System.currentTimeMillis()}").apply { mkdirs() }
         try {
             val extractedFiles = mutableMapOf<String, File>()
             var manifestJson: String? = null
+            var profileJsonStr: String? = null
+            var avatarBytes: ByteArray? = null
 
             ZipInputStream(BufferedInputStream(inputStream)).use { zis ->
                 var entry = zis.nextEntry
@@ -108,6 +127,10 @@ object ZipBackupManager {
                         val safeName = entry.name.replace("\\", "/")
                         if (safeName == MANIFEST_NAME) {
                             manifestJson = zis.readBytes().toString(Charsets.UTF_8)
+                        } else if (safeName == PROFILE_JSON_NAME) {
+                            profileJsonStr = zis.readBytes().toString(Charsets.UTF_8)
+                        } else if (safeName == PROFILE_AVATAR_NAME) {
+                            avatarBytes = zis.readBytes()
                         } else {
                             val baseName = File(safeName).name
                             val ext = baseName.substringAfterLast('.', "").lowercase()
@@ -196,6 +219,16 @@ object ZipBackupManager {
                 )
                 audioRepository.insertRestoredTrack(entity)
                 restoredCount++
+            }
+
+            // Restore local profile if included in the backup
+            profileManager?.let { pm ->
+                profileJsonStr?.let { raw ->
+                    runCatching { pm.restoreFromJson(JSONObject(raw)) }
+                }
+                avatarBytes?.let { bytes ->
+                    pm.updateAvatarBytes(bytes)
+                }
             }
 
             Result.success(restoredCount)

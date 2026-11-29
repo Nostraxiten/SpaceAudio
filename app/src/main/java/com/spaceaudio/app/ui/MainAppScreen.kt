@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -65,6 +66,7 @@ import com.spaceaudio.app.ui.screens.library.LibraryScreen
 import com.spaceaudio.app.ui.screens.library.LibraryViewModel
 import com.spaceaudio.app.ui.screens.player.FullPlayerScreen
 import com.spaceaudio.app.ui.screens.player.MiniPlayer
+import com.spaceaudio.app.ui.screens.profile.ProfileScreen
 import com.spaceaudio.app.ui.theme.NebulaViolet
 import com.spaceaudio.app.ui.theme.NeonCyan
 import com.spaceaudio.app.ui.theme.SpaceBlack
@@ -80,6 +82,7 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
     object Library : Screen("library", "Biblioteca", Icons.Default.LibraryMusic)
     object Import : Screen("import", "Importar URL", Icons.Default.Download)
     object Folders : Screen("folders", "Carpetas", Icons.Default.Folder)
+    object Profile : Screen("profile", "Perfil", Icons.Default.Person)
 }
 
 @Composable
@@ -118,7 +121,8 @@ fun MainAppScreen(
     val items = listOf(
         Screen.Library,
         Screen.Import,
-        Screen.Folders
+        Screen.Folders,
+        Screen.Profile
     )
 
     BackHandler(enabled = isFullPlayerExpanded) {
@@ -254,6 +258,12 @@ fun MainAppScreen(
                         onDeleteTrack = { track ->
                             libraryViewModel.deleteTrack(track)
                         }
+                    )
+                }
+
+                composable(Screen.Profile.route) {
+                    ProfileScreen(
+                        profileManager = appContainer.profileManager
                     )
                 }
             }
