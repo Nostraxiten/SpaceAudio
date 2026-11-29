@@ -4,7 +4,7 @@ import android.content.Context
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.ReturnCode
 import com.chaquo.python.Python
-import com.chaquo.python.android.AndroidPlatform
+import com.spaceaudio.app.core.PythonRuntime
 import com.spaceaudio.app.core.source.AudioMetadata
 import com.spaceaudio.app.core.source.AudioResult
 import com.spaceaudio.app.core.source.AudioSourceProvider
@@ -39,10 +39,8 @@ class TikTokAudioSourceProvider(
         return TikTokUrlParser.normalize(url)
     }
 
-    private fun ensurePythonStarted() {
-        if (!Python.isStarted()) {
-            Python.start(AndroidPlatform(applicationContext))
-        }
+    private suspend fun ensurePythonStarted() {
+        PythonRuntime.ensureStarted(applicationContext)
     }
 
     override suspend fun analyze(url: String): Result<AudioMetadata> = withContext(Dispatchers.IO) {

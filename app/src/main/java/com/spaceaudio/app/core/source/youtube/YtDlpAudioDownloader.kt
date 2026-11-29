@@ -4,7 +4,7 @@ import android.content.Context
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.ReturnCode
 import com.chaquo.python.Python
-import com.chaquo.python.android.AndroidPlatform
+import com.spaceaudio.app.core.PythonRuntime
 import com.spaceaudio.app.core.source.AudioMetadata
 import com.spaceaudio.app.core.source.DownloadProgress
 import com.spaceaudio.app.core.source.DownloadStage
@@ -24,9 +24,7 @@ class YtDlpAudioDownloader(context: Context) {
         onProgress: (DownloadProgress) -> Unit
     ): Result<DownloadedYouTubeAudio> = withContext(Dispatchers.IO) {
         try {
-            if (!Python.isStarted()) {
-                Python.start(AndroidPlatform(applicationContext))
-            }
+            PythonRuntime.ensureStarted(applicationContext)
 
             onProgress(
                 DownloadProgress(
