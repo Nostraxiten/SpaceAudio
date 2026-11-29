@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -31,14 +32,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.MusicOff
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -106,6 +110,12 @@ fun FoldersScreen(
     var newFolderName by remember { mutableStateOf("") }
     var folderToDelete by remember { mutableStateOf<FolderEntity?>(null) }
     var isZipBusy by remember { mutableStateOf(false) }
+    // Multi-select state for folder detail view
+    var selectedTrackIds by remember { mutableStateOf(emptySet<Long>()) }
+    var showBulkDeleteConfirm by remember { mutableStateOf(false) }
+    var showMoveToFolderDialog by remember { mutableStateOf(false) }
+    var singleTrackToMove by remember { mutableStateOf<TrackEntity?>(null) }
+    val isSelectionMode = selectedTrackIds.isNotEmpty()
     var zipProgressCurrent by remember { mutableStateOf(0) }
     var zipProgressTotal by remember { mutableStateOf(0) }
     var zipProgressLabel by remember { mutableStateOf("") }
@@ -183,6 +193,14 @@ fun FoldersScreen(
         // Folder Detail View
         val currentFolder = selectedFolder!!
         val folderTracks by audioRepository.getTracksByFolder(currentFolder).collectAsState(initial = emptyList())
+        val selectedTracks = folderTracks.filter { it.id in selectedTrackIds }
+        val allFavorites = selectedTracks.isNotEmpty() && selectedTracks.all { it.isFavorite }
+
+        // Reset selection when navigating to another folder
+        BackHandler(enabled = isSelectionMode) { selectedTrackIds = emptySet() }
+        BackHandler(enabled = !isSelectionMode && selectedFolder != null) {
+            selectedFolder = null
+        }
 
         Column(
             modifier = modifier
@@ -190,35 +208,98 @@ fun FoldersScreen(
                 .background(SpaceDarkBg)
                 .padding(top = 20.dp, start = 16.dp, end = 16.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                IconButton(onClick = { selectedFolder = null }) {
-                    Icon(imageVector = Icons.Default.ArrowBack, contentDescription = "Back", tint = TextPrimary)
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = currentFolder,
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
-                        )
-                    )
-                    Text(
-                        text = "${folderTracks.size} canciones en esta carpeta",
-                        style = MaterialTheme.typography.bodyMedium.copy(color = TextSecondary)
-                    )
-                }
-                IconButton(
-                    onClick = { openFolderInSystem(context, currentFolder) }
+            // Header: either selection action bar or normal header
+            if (isSelectionMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SpaceCardBg)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.FolderOpen,
-                        contentDescription = "Abrir carpeta en archivos",
-                        tint = NeonCyan
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { selectedTrackIds = emptySet() }) {
+                            Icon(imageVector = Icons.Default.Close, contentDescription = "Cancelar", tint = TextPrimary)
+                        }
+                        Text(
+                            text = "${selectedTrackIds.size} selec.",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Select all
+                        IconButton(onClick = {
+                            selectedTrackIds = if (selectedTrackIds.size == folderTracks.size) {
+                                emptySet()
+                            } else {
+                                folderTracks.map { it.id }.toSet()
+                            }
+                        }) {
+                            Icon(imageVector = Icons.Default.SelectAll, contentDescription = "Seleccionar todas", tint = NeonCyan)
+                        }
+                        // Move to folder
+                        IconButton(onClick = {
+                            singleTrackToMove = null
+                            showMoveToFolderDialog = true
+                        }) {
+                            Icon(imageVector = Icons.Default.DriveFileMove, contentDescription = "Mover a carpeta", tint = NeonCyan)
+                        }
+                        // Toggle favorite
+                        IconButton(onClick = {
+                            scope.launch {
+                                selectedTracks.forEach {
+                                    audioRepository.setFavorite(it.id, !allFavorites)
+                                }
+                                selectedTrackIds = emptySet()
+                            }
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.Favorite,
+                                contentDescription = if (allFavorites) "Quitar favoritas" else "Marcar favoritas",
+                                tint = LaserPink
+                            )
+                        }
+                        // Delete
+                        IconButton(onClick = { showBulkDeleteConfirm = true }) {
+                            Icon(imageVector = Icons.Default.DeleteOutline, contentDescription = "Borrar seleccionadas", tint = LaserPink)
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    IconButton(onClick = { selectedFolder = null }) {
+                        Icon(imageVector = Icons.Default.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = currentFolder,
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                        )
+                        Text(
+                            text = "${folderTracks.size} canciones en esta carpeta",
+                            style = MaterialTheme.typography.bodyMedium.copy(color = TextSecondary)
+                        )
+                    }
+                    IconButton(
+                        onClick = { openFolderInSystem(context, currentFolder) }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FolderOpen,
+                            contentDescription = "Abrir carpeta en archivos",
+                            tint = NeonCyan
+                        )
+                    }
                 }
             }
 
@@ -242,19 +323,138 @@ fun FoldersScreen(
                 ) {
                     items(folderTracks, key = { it.id }) { track ->
                         val isCurrent = playerState.currentTrack?.id == track.id
+                        val isSelected = track.id in selectedTrackIds
                         TrackItem(
                             track = track,
                             isCurrentTrack = isCurrent,
                             isPlaying = isCurrent && playerState.isPlaying,
-                            onClick = { onTrackClick(track, folderTracks) },
+                            isSelectionMode = isSelectionMode,
+                            isSelected = isSelected,
+                            onClick = {
+                                if (isSelectionMode) {
+                                    selectedTrackIds = if (isSelected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                } else {
+                                    onTrackClick(track, folderTracks)
+                                }
+                            },
+                            onLongClick = { selectedTrackIds = selectedTrackIds + track.id },
                             onToggleFavorite = { onToggleFavorite(track) },
                             onPlayNext = { onPlayNext(track) },
                             onAddToQueue = { onAddToQueue(track) },
+                            onMoveToFolder = {
+                                singleTrackToMove = track
+                                showMoveToFolderDialog = true
+                            },
                             onDelete = { onDeleteTrack(track) }
                         )
                     }
                 }
             }
+        }
+
+        // --- Bulk delete confirmation ---
+        if (showBulkDeleteConfirm) {
+            AlertDialog(
+                onDismissRequest = { showBulkDeleteConfirm = false },
+                containerColor = SpaceCardBg,
+                title = { Text("Borrar ${selectedTracks.size} canciones", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                text = {
+                    Text(
+                        "Se eliminarán ${selectedTracks.size} canciones de la biblioteca y del almacenamiento local.",
+                        color = TextSecondary, fontSize = 13.sp
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        scope.launch {
+                            selectedTracks.forEach { onDeleteTrack(it) }
+                            selectedTrackIds = emptySet()
+                            showBulkDeleteConfirm = false
+                        }
+                    }) {
+                        Text("Borrar", color = LaserPink, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showBulkDeleteConfirm = false }) {
+                        Text("Cancelar", color = TextSecondary)
+                    }
+                }
+            )
+        }
+
+        // --- Move to folder dialog ---
+        if (showMoveToFolderDialog) {
+            val availableFolders = folders.filter { f ->
+                f.name != currentFolder
+            }
+            AlertDialog(
+                onDismissRequest = {
+                    showMoveToFolderDialog = false
+                    singleTrackToMove = null
+                },
+                containerColor = SpaceCardBg,
+                title = {
+                    val n = singleTrackToMove?.let { 1 } ?: selectedTrackIds.size
+                    Text(
+                        "Mover ${if (n == 1) "canción" else "$n canciones"} a...",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (availableFolders.isEmpty()) {
+                            Text("No hay otras carpetas disponibles.", color = TextSecondary, fontSize = 13.sp)
+                        }
+                        availableFolders.forEach { folder ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(SpaceSurfaceSubtle)
+                                    .clickable {
+                                        scope.launch {
+                                            val tracksToMove = singleTrackToMove?.let { listOf(it) }
+                                                ?: folderTracks.filter { it.id in selectedTrackIds }
+                                            tracksToMove.forEach { t ->
+                                                audioRepository.moveTrackToFolder(t.id, folder.name)
+                                            }
+                                            showMoveToFolderDialog = false
+                                            singleTrackToMove = null
+                                            selectedTrackIds = emptySet()
+                                            Toast.makeText(
+                                                context,
+                                                "${tracksToMove.size} ${if (tracksToMove.size == 1) "canción movida" else "canciones movidas"} a ${folder.name}",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Folder,
+                                    contentDescription = null,
+                                    tint = NeonCyan,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(folder.name, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = {
+                        showMoveToFolderDialog = false
+                        singleTrackToMove = null
+                    }) {
+                        Text("Cancelar", color = TextSecondary)
+                    }
+                }
+            )
         }
     } else {
         // Main Folders View
@@ -454,7 +654,10 @@ fun FoldersScreen(
                 items(displayFolders) { folder ->
                     FolderCard(
                         folder = folder,
-                        onClick = { selectedFolder = folder.name },
+                        onClick = {
+                            selectedTrackIds = emptySet()
+                            selectedFolder = folder.name
+                        },
                         onDelete = if (!folder.name.equals("Downloads", ignoreCase = true)) {
                             { folderToDelete = folder }
                         } else null
