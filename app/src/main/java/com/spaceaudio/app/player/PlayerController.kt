@@ -94,6 +94,27 @@ class PlayerController(
                 }
             }
 
+            /**
+             * Called by ExoPlayer when it auto-advances to the next item in the playlist
+             * (e.g. crossfade, gapless) or when seekToMediaItem() completes.
+             * We sync our PlayerState so the UI always shows the right track.
+             */
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val mediaId = mediaItem?.mediaId?.toLongOrNull() ?: return
+                val state = _playerState.value
+                val newIndex = state.queue.indexOfFirst { it.id == mediaId }
+                if (newIndex >= 0 && (newIndex != state.currentIndex || state.currentTrack?.id != mediaId)) {
+                    val newTrack = state.queue[newIndex]
+                    _playerState.update {
+                        it.copy(
+                            currentTrack = newTrack,
+                            currentIndex = newIndex,
+                            durationMs = newTrack.durationMs
+                        )
+                    }
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 Log.e("PlayerController", "ExoPlayer error: ${error.message}", error)
                 _playerState.update {
@@ -157,6 +178,29 @@ class PlayerController(
         positionTickerJob = null
     }
 
+    // ---------------------------------------------------------------------------
+    // MediaItem builder — single place, no code duplication
+    // ---------------------------------------------------------------------------
+
+    private fun buildMediaItem(track: TrackEntity): MediaItem {
+        val metaBuilder = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .setAlbumTitle(track.album)
+        if (!track.thumbnailUri.isNullOrBlank()) {
+            runCatching { metaBuilder.setArtworkUri(Uri.parse(track.thumbnailUri)) }
+        }
+        return MediaItem.Builder()
+            .setUri(Uri.fromFile(File(track.filePath)))
+            .setMediaId(track.id.toString())
+            .setMediaMetadata(metaBuilder.build())
+            .build()
+    }
+
+    // ---------------------------------------------------------------------------
+    // Playback core
+    // ---------------------------------------------------------------------------
+
     fun playTrack(track: TrackEntity, trackList: List<TrackEntity> = listOf(track)) {
         originalQueue = trackList
         shuffleHistory.clear()
@@ -171,52 +215,57 @@ class PlayerController(
             )
         }
 
-        playMediaItem(track)
+        // Load the full queue as a native ExoPlayer playlist.
+        // ExoPlayer pre-buffers adjacent tracks → skips are instantaneous.
+        loadQueueIntoPlayer(trackList, targetIndex)
+        ensureServiceRunning()
     }
 
-    private fun playMediaItem(track: TrackEntity) {
-        val file = File(track.filePath)
-        if (!file.exists()) {
-            Log.w("PlayerController", "Audio file not found: ${track.filePath}")
-            return
-        }
-
-        val mediaMetadataBuilder = MediaMetadata.Builder()
-            .setTitle(track.title)
-            .setArtist(track.artist)
-            .setAlbumTitle(track.album)
-
-        if (!track.thumbnailUri.isNullOrBlank()) {
-            try {
-                mediaMetadataBuilder.setArtworkUri(Uri.parse(track.thumbnailUri))
-            } catch (e: Exception) {
-                Log.w("PlayerController", "Could not parse artwork URI: ${track.thumbnailUri}")
+    /**
+     * Replace the entire ExoPlayer playlist with [queue] and jump to [startIndex].
+     * Only called when the queue itself changes (new playlist, shuffle toggle, reorder, etc.).
+     * For simple index-only skips within the same queue, use seekToQueueIndex() instead.
+     */
+    private fun loadQueueIntoPlayer(queue: List<TrackEntity>, startIndex: Int) {
+        val mediaItems = queue.mapNotNull { t ->
+            if (!File(t.filePath).exists()) {
+                Log.w("PlayerController", "File missing, skipping: ${t.filePath}")
+                null
+            } else {
+                buildMediaItem(t)
             }
         }
+        if (mediaItems.isEmpty()) return
 
-        val uri = Uri.fromFile(file)
-        val mediaItem = MediaItem.Builder()
-            .setUri(uri)
-            .setMediaMetadata(mediaMetadataBuilder.build())
-            .build()
-
-        exoPlayer.stop()
-        exoPlayer.clearMediaItems()
-        exoPlayer.setMediaItem(mediaItem)
+        exoPlayer.setMediaItems(mediaItems, startIndex, 0L)
         exoPlayer.prepare()
         exoPlayer.play()
+    }
 
-        // Ensure background / lock-screen notification service is running in foreground
-        if (controllerFuture == null) {
-            connectMediaSessionService()
-        }
+    /**
+     * Jump to a different index within the already-loaded ExoPlayer playlist.
+     * Zero-latency: no stop/prepare cycle. ExoPlayer just seeks to the item,
+     * which was already pre-buffered.
+     * Uses seekTo(mediaItemIndex, positionMs) — stable API in all Media3 versions.
+     */
+    private fun seekToQueueIndex(index: Int) {
+        exoPlayer.seekTo(index, 0L)
+        exoPlayer.play()
+    }
+
+    private fun ensureServiceRunning() {
+        if (controllerFuture == null) connectMediaSessionService()
         try {
             val serviceIntent = Intent(context, MusicService::class.java)
             ContextCompat.startForegroundService(context, serviceIntent)
         } catch (e: Exception) {
-            Log.e("PlayerController", "Could not start MusicService in foreground: ${e.message}", e)
+            Log.e("PlayerController", "Could not start MusicService: ${e.message}", e)
         }
     }
+
+    // ---------------------------------------------------------------------------
+    // Transport controls
+    // ---------------------------------------------------------------------------
 
     fun togglePlayPause() {
         if (exoPlayer.isPlaying) {
@@ -231,13 +280,9 @@ class PlayerController(
         }
     }
 
-    fun pause() {
-        exoPlayer.pause()
-    }
+    fun pause() { exoPlayer.pause() }
 
-    fun play() {
-        exoPlayer.play()
-    }
+    fun play() { exoPlayer.play() }
 
     fun seekTo(positionMs: Long) {
         exoPlayer.seekTo(positionMs)
@@ -273,8 +318,10 @@ class PlayerController(
         }
 
         val nextTrack = state.queue.getOrNull(nextIndex) ?: return
+        // Update state immediately so the UI reflects the new track without waiting for ExoPlayer
         _playerState.update { it.copy(currentTrack = nextTrack, currentIndex = nextIndex) }
-        playMediaItem(nextTrack)
+        // Fast seek — no stop/prepare cycle, ExoPlayer already has the item buffered
+        seekToQueueIndex(nextIndex)
     }
 
     fun skipToPrevious() {
@@ -309,15 +356,13 @@ class PlayerController(
 
         val prevTrack = state.queue.getOrNull(prevIndex) ?: return
         _playerState.update { it.copy(currentTrack = prevTrack, currentIndex = prevIndex) }
-        playMediaItem(prevTrack)
+        seekToQueueIndex(prevIndex)
     }
 
     fun toggleShuffle() {
         val newState = !_playerState.value.isShuffleEnabled
         shuffleHistory.clear()
-        _playerState.update {
-            it.copy(isShuffleEnabled = newState)
-        }
+        _playerState.update { it.copy(isShuffleEnabled = newState) }
     }
 
     fun playRandomTrack() {
@@ -338,25 +383,39 @@ class PlayerController(
                 isShuffleEnabled = true
             )
         }
-        playMediaItem(randomTrack)
+        seekToQueueIndex(randomIndex)
     }
 
     fun cycleRepeatMode() {
         val nextMode = _playerState.value.repeatMode.next()
         _playerState.update { it.copy(repeatMode = nextMode) }
-    }
-
-    fun addToQueue(track: TrackEntity) {
-        _playerState.update { state ->
-            val updated = state.queue + track
-            state.copy(queue = updated)
+        // Sync ExoPlayer's native repeat so auto-advance works correctly
+        exoPlayer.repeatMode = when (nextMode) {
+            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
         }
     }
 
+    // ---------------------------------------------------------------------------
+    // Queue management — all mutations also sync the ExoPlayer playlist
+    // ---------------------------------------------------------------------------
+
+    fun addToQueue(track: TrackEntity) {
+        if (File(track.filePath).exists()) {
+            exoPlayer.addMediaItem(buildMediaItem(track))
+        }
+        _playerState.update { state -> state.copy(queue = state.queue + track) }
+    }
+
     fun playNext(track: TrackEntity) {
+        val insertPos = (_playerState.value.currentIndex + 1).coerceAtMost(_playerState.value.queue.size)
+        if (File(track.filePath).exists()) {
+            val exoInsertPos = insertPos.coerceAtMost(exoPlayer.mediaItemCount)
+            exoPlayer.addMediaItem(exoInsertPos, buildMediaItem(track))
+        }
         _playerState.update { state ->
             val mutable = state.queue.toMutableList()
-            val insertPos = (state.currentIndex + 1).coerceAtMost(mutable.size)
             mutable.add(insertPos, track)
             state.copy(queue = mutable)
         }
@@ -388,6 +447,9 @@ class PlayerController(
                 state.copy(queue = mutable, currentIndex = newIndex)
             } else state
         }
+        // Reload ExoPlayer playlist to match the new order, keeping the current track playing
+        val state = _playerState.value
+        loadQueueIntoPlayer(state.queue, state.currentIndex)
     }
 
     fun setPlaybackSpeed(speed: Float) {
@@ -395,6 +457,10 @@ class PlayerController(
         exoPlayer.playbackParameters = PlaybackParameters(clamped)
         _playerState.update { it.copy(playbackSpeed = clamped) }
     }
+
+    // ---------------------------------------------------------------------------
+    // Internal auto-advance logic
+    // ---------------------------------------------------------------------------
 
     private fun handleTrackEnded() {
         when (_playerState.value.repeatMode) {
