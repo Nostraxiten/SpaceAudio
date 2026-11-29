@@ -104,7 +104,7 @@ fun MainAppScreen(
     val folders by appContainer.audioRepository.getAllFolders().collectAsState(initial = emptyList())
 
     val importViewModel = remember {
-        ImportAudioViewModel(appContainer.audioRepository).also { vm ->
+        ImportAudioViewModel(appContainer.audioRepository, appContainer.batchDownloadManager).also { vm ->
             if (!initialSharedUrl.isNullOrBlank()) {
                 vm.onUrlChanged(initialSharedUrl)
             }

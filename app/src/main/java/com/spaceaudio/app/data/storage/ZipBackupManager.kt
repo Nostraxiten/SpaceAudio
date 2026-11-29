@@ -26,17 +26,22 @@ object ZipBackupManager {
 
     suspend fun exportToZip(
         outputStream: OutputStream,
-        tracks: List<TrackEntity>
+        tracks: List<TrackEntity>,
+        onProgress: (current: Int, total: Int, currentName: String) -> Unit = { _, _, _ -> }
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
+            val validTracks = tracks.filter { track ->
+                val f = File(track.filePath)
+                f.isFile && f.length() > 0L
+            }
+            val total = validTracks.size
             val manifest = JSONArray()
             val usedEntryNames = HashSet<String>()
             var exportedCount = 0
 
             ZipOutputStream(BufferedOutputStream(outputStream)).use { zos ->
-                for (track in tracks) {
+                for ((index, track) in validTracks.withIndex()) {
                     val file = File(track.filePath)
-                    if (!file.isFile || file.length() == 0L) continue
 
                     var entryFileName = file.name
                     var suffix = 1
@@ -46,6 +51,8 @@ object ZipBackupManager {
                         entryFileName = "${base}_$suffix.$ext"
                         suffix++
                     }
+
+                    onProgress(index + 1, total, track.title)
 
                     val entryPath = "audio/$entryFileName"
                     zos.putNextEntry(ZipEntry(entryPath))

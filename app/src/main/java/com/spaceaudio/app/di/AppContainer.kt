@@ -2,6 +2,7 @@ package com.spaceaudio.app.di
 
 import android.content.Context
 import com.spaceaudio.app.core.source.AudioSourceManager
+import com.spaceaudio.app.core.source.BatchDownloadManager
 import com.spaceaudio.app.core.source.direct.DirectAudioUrlSourceProvider
 import com.spaceaudio.app.core.source.tiktok.TikTokAudioSourceProvider
 import com.spaceaudio.app.core.source.youtube.YouTubeAudioSourceProvider
@@ -42,6 +43,10 @@ class AppContainer(private val context: Context) {
             folderDao = database.folderDao(),
             playlistDao = database.playlistDao()
         )
+    }
+
+    val batchDownloadManager: BatchDownloadManager by lazy {
+        BatchDownloadManager(context, audioRepository)
     }
 
     val playerController: PlayerController by lazy {

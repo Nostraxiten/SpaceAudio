@@ -3,6 +3,7 @@ package com.spaceaudio.app.ui.screens.import_audio
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.spaceaudio.app.core.source.AudioMetadata
+import com.spaceaudio.app.core.source.BatchDownloadManager
 import com.spaceaudio.app.core.source.DownloadProgress
 import com.spaceaudio.app.core.source.DownloadStage
 import com.spaceaudio.app.core.source.UrlListParser
@@ -54,11 +55,33 @@ data class ImportUiState(
 )
 
 class ImportAudioViewModel(
-    private val audioRepository: AudioRepository
+    private val audioRepository: AudioRepository,
+    private val batchDownloadManager: BatchDownloadManager? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ImportUiState())
     val uiState: StateFlow<ImportUiState> = _uiState.asStateFlow()
+
+    init {
+        batchDownloadManager?.let { manager ->
+            viewModelScope.launch {
+                manager.state.collect { batch ->
+                    _uiState.update {
+                        it.copy(
+                            isBatchDownloading = batch.isRunning,
+                            batchTotalCount = batch.totalCount,
+                            batchCurrentIndex = batch.currentIndex,
+                            batchCurrentUrl = batch.currentUrl,
+                            batchSucceededTracks = batch.succeededTracks,
+                            batchSkippedCount = batch.skippedCount,
+                            batchFailedItems = batch.failedItems.map { f -> BatchFailure(f.url, f.reason) },
+                            batchCompleted = batch.completed
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     fun setImportMode(mode: ImportMode) {
         _uiState.update { it.copy(importMode = mode, errorMessage = null) }
@@ -210,6 +233,11 @@ class ImportAudioViewModel(
         val urls = state.parsedBatchUrls
         if (urls.isEmpty() || state.isBatchDownloading) return
 
+        if (batchDownloadManager != null) {
+            batchDownloadManager.startBatch(urls, state.selectedFolder)
+            return
+        }
+
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -292,6 +320,7 @@ class ImportAudioViewModel(
     }
 
     fun clearBatch() {
+        batchDownloadManager?.clear()
         _uiState.update {
             it.copy(
                 batchTextInput = "",

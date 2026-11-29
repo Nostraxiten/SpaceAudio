@@ -45,6 +45,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -104,6 +105,9 @@ fun FoldersScreen(
     var newFolderName by remember { mutableStateOf("") }
     var folderToDelete by remember { mutableStateOf<FolderEntity?>(null) }
     var isZipBusy by remember { mutableStateOf(false) }
+    var zipProgressCurrent by remember { mutableStateOf(0) }
+    var zipProgressTotal by remember { mutableStateOf(0) }
+    var zipProgressLabel by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val localStorageManager = remember { LocalStorageManager(context) }
@@ -114,9 +118,16 @@ fun FoldersScreen(
         if (uri != null) {
             scope.launch {
                 isZipBusy = true
+                zipProgressCurrent = 0
+                zipProgressTotal = 0
+                zipProgressLabel = "Preparando archivos..."
                 val tracks = audioRepository.getAllTracksOnce()
                 val res = context.contentResolver.openOutputStream(uri)?.use { out ->
-                    ZipBackupManager.exportToZip(out, tracks)
+                    ZipBackupManager.exportToZip(out, tracks) { current, total, name ->
+                        zipProgressCurrent = current
+                        zipProgressTotal = total
+                        zipProgressLabel = name
+                    }
                 } ?: Result.failure(IllegalStateException("No se pudo abrir el archivo de destino"))
                 isZipBusy = false
                 res.onSuccess { count ->
@@ -364,6 +375,72 @@ fun FoldersScreen(
             }
 
             Spacer(modifier = Modifier.height(14.dp))
+
+            if (isZipBusy) {
+                val pct = if (zipProgressTotal > 0) (zipProgressCurrent.toFloat() / zipProgressTotal.toFloat()) else 0f
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SpaceCardBg)
+                        .padding(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (zipProgressTotal > 0) {
+                                "Comprimiendo $zipProgressCurrent / $zipProgressTotal..."
+                            } else {
+                                "Procesando .zip..."
+                            },
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (zipProgressTotal > 0) {
+                            Text(
+                                text = "${(pct * 100).toInt()}%",
+                                color = NeonCyan,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    if (zipProgressTotal > 0) {
+                        LinearProgressIndicator(
+                            progress = { pct },
+                            color = NeonCyan,
+                            trackColor = SpaceSurfaceSubtle,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            color = NeonCyan,
+                            trackColor = SpaceSurfaceSubtle,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                        )
+                    }
+                    if (zipProgressLabel.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = zipProgressLabel,
+                            color = TextMuted,
+                            fontSize = 11.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
 
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
