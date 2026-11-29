@@ -432,7 +432,9 @@ fun ImportAudioScreen(
                                         if (uiState.batchSkippedCount > 0) {
                                             append(", ${uiState.batchSkippedCount} saltadas")
                                         }
-                                        append(", ${uiState.batchFailedItems.size} fallidas")
+                                        if (uiState.batchFailedItems.isNotEmpty()) {
+                                            append(", ${uiState.batchFailedItems.size} fallidas")
+                                        }
                                     },
                                     color = TextPrimary,
                                     fontSize = 14.sp,
@@ -455,6 +457,61 @@ fun ImportAudioScreen(
                                             accentColor = ElectricEmerald,
                                             modifier = Modifier.weight(1f)
                                         )
+                                    }
+                                }
+                                // ── Retry failed button ─────────────────────
+                                if (uiState.batchFailedItems.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    NeonButton(
+                                        text = "🔄 Reintentar ${uiState.batchFailedItems.size} fallidas",
+                                        onClick = { viewModel.retryFailed() },
+                                        icon = Icons.Default.Refresh,
+                                        accentColor = LaserPink,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    // Show list of failed URLs
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "URLs fallidas:",
+                                            color = TextSecondary,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        uiState.batchFailedItems.forEach { failure ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(LaserPink.copy(alpha = 0.08f))
+                                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                                verticalAlignment = Alignment.Top,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Warning,
+                                                    contentDescription = null,
+                                                    tint = LaserPink,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Column {
+                                                    Text(
+                                                        text = failure.url,
+                                                        color = TextSecondary,
+                                                        fontSize = 10.sp,
+                                                        maxLines = 1,
+                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = failure.reason,
+                                                        color = LaserPink.copy(alpha = 0.8f),
+                                                        fontSize = 10.sp,
+                                                        maxLines = 2,
+                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

@@ -319,6 +319,15 @@ class ImportAudioViewModel(
         }
     }
 
+    fun retryFailed() {
+        val failedUrls = _uiState.value.batchFailedItems.map { it.url }
+        if (failedUrls.isEmpty()) return
+        // Inject the failed URLs as a new batch text so startBatchImport can process them
+        val rawText = failedUrls.joinToString("\n")
+        onBatchTextChanged(rawText)
+        startBatchImport()
+    }
+
     fun clearBatch() {
         batchDownloadManager?.clear()
         _uiState.update {

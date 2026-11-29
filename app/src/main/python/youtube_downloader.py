@@ -2,6 +2,7 @@ import json
 import re
 import time
 import urllib.request
+import urllib.parse
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -11,6 +12,13 @@ _MOBILE_UA = (
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/128.0.0.0 Mobile Safari/537.36"
+)
+
+# Extra desktop UA — TikTok sometimes serves different data per UA
+_DESKTOP_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/128.0.0.0 Safari/537.36"
 )
 
 _GENERIC_TITLES = {
@@ -77,105 +85,207 @@ def _disambiguate_title(raw_title: str, author: str, music_id: str, item_list: l
     return f"TikTok Sound #{short_id}" if short_id else "TikTok Sound"
 
 
+def _http_get_html(url: str, ua: str, timeout: int = 20) -> str:
+    """Simple HTTP GET returning decoded HTML. Raises on error."""
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": ua,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "es-ES,es;q=0.9,en-US;q=0.8,en;q=0.7",
+            "Referer": "https://www.tiktok.com/",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8", "ignore")
+
+
+def _parse_rehydration_playurl(html: str, music_id: str, item_list_fallback: list | None = None) -> dict | None:
+    """
+    Try to extract playUrl from __UNIVERSAL_DATA_FOR_REHYDRATION__ script tag.
+    Returns a result dict or None if not found.
+    """
+    m = re.search(
+        r'<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>',
+        html,
+        re.DOTALL,
+    )
+    if not m:
+        return None
+
+    try:
+        data = json.loads(m.group(1))
+    except Exception:
+        return None
+
+    scope = data.get("__DEFAULT_SCOPE__", {})
+    item_list = scope.get("sharing.music.music_list_state", {}).get("itemList", [])
+    if item_list_fallback and not item_list:
+        item_list = item_list_fallback
+
+    # Strategy A: sharing.music.music_state
+    music_state = scope.get("sharing.music.music_state", {})
+    basic = music_state.get("musicInfo", {}).get("basic", {})
+    if basic:
+        play_urls = [u for u in (basic.get("musicPlay") or {}).get("playUrl", []) if u]
+        if play_urls:
+            covers = basic.get("coverLarge") or basic.get("coverMedium") or []
+            mid = str(basic.get("id") or music_id or "tiktok_sound")
+            author = (basic.get("authorName") or "TikTok Creator").strip()
+            title = _disambiguate_title(basic.get("title") or "", author, mid, item_list)
+            return {
+                "id": mid, "title": title, "author": author,
+                "durationMs": int(float(basic.get("duration") or 0) * 1000),
+                "thumbnailUrl": covers[0] if isinstance(covers, list) and covers else "",
+                "playUrls": play_urls, "fallbackVideoUrl": None,
+            }
+
+    # Strategy B: webapp.music-detail
+    detail = scope.get("webapp.music-detail", {}).get("musicInfo", {})
+    music = detail.get("music", {})
+    author_obj = detail.get("author", {})
+    if music and music.get("playUrl"):
+        mid = str(music.get("id") or music_id or "tiktok_sound")
+        author = (author_obj.get("nickname") or music.get("authorName") or "TikTok Creator").strip()
+        title = _disambiguate_title(music.get("title") or "", author, mid, item_list)
+        return {
+            "id": mid, "title": title, "author": author,
+            "durationMs": int(float(music.get("duration") or 0) * 1000),
+            "thumbnailUrl": music.get("coverLarge") or music.get("coverMedium") or "",
+            "playUrls": [music["playUrl"]], "fallbackVideoUrl": None,
+        }
+
+    # Strategy C: use first video in the item list as yt-dlp fallback
+    if isinstance(item_list, list) and item_list:
+        first_item = item_list[0]
+        vid_id = first_item.get("id")
+        if vid_id:
+            mid = str(music_id or vid_id)
+            author = (basic.get("authorName") or "TikTok Creator").strip()
+            title = _disambiguate_title(basic.get("title") or "", author, mid, item_list)
+            return {
+                "id": mid, "title": title, "author": author,
+                "durationMs": int(float(basic.get("duration") or 0) * 1000),
+                "thumbnailUrl": "",
+                "playUrls": [],
+                "fallbackVideoUrl": f"https://www.tiktok.com/@tiktok/video/{vid_id}",
+            }
+
+    return None
+
+
 def _fetch_tiktok_music_info(url: str) -> dict:
-    """Fetch TikTok sound metadata + direct playUrl from mobile share page with retries."""
+    """
+    Fetch TikTok sound metadata + direct playUrl using 4 cascading strategies:
+    1. Mobile UA → __UNIVERSAL_DATA_FOR_REHYDRATION__
+    2. Desktop UA → same script (sometimes different data)
+    3. TikTok internal API (seo/h5/detail/music)
+    4. yt-dlp on the /music/ www URL as last resort
+    If all fail, raise RuntimeError.
+    """
     music_id = _extract_tiktok_music_id(url)
-    target_url = (
+    h5_url = (
         f"https://m.tiktok.com/h5/share/music/{music_id}.html"
         if music_id
         else url
     )
+    # Also build the canonical www URL for strategy 4
+    www_url = f"https://www.tiktok.com/music/x-{music_id}" if music_id else url
 
     last_err = None
+
+    # ── Strategy 1: Mobile UA + rehydration ───────────────────────────────
     for attempt in range(3):
         try:
             if attempt > 0:
                 time.sleep(1.5 * attempt)
-
-            req = urllib.request.Request(
-                target_url,
-                headers={
-                    "User-Agent": _MOBILE_UA,
-                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                    "Accept-Language": "es-ES,es;q=0.9,en-US;q=0.8,en;q=0.7",
-                },
-            )
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                html = resp.read().decode("utf-8", "ignore")
-
-            m = re.search(
-                r'<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>',
-                html,
-            )
-            if not m:
-                last_err = RuntimeError("TikTok music page did not contain rehydration data")
-                continue
-
-            data = json.loads(m.group(1))
-            scope = data.get("__DEFAULT_SCOPE__", {})
-
-            music_state = scope.get("sharing.music.music_state", {})
-            item_list = scope.get("sharing.music.music_list_state", {}).get("itemList", [])
-            basic = music_state.get("musicInfo", {}).get("basic", {})
-
-            if basic and basic.get("musicPlay", {}).get("playUrl"):
-                play_urls = [u for u in basic["musicPlay"]["playUrl"] if u]
-                if play_urls:
-                    covers = basic.get("coverLarge") or basic.get("coverMedium") or []
-                    mid = str(basic.get("id") or music_id or "tiktok_sound")
-                    author = (basic.get("authorName") or "TikTok Creator").strip()
-                    title = _disambiguate_title(basic.get("title") or "", author, mid, item_list)
-                    return {
-                        "id": mid,
-                        "title": title,
-                        "author": author,
-                        "durationMs": int(float(basic.get("duration") or 0) * 1000),
-                        "thumbnailUrl": covers[0] if isinstance(covers, list) and covers else "",
-                        "playUrls": play_urls,
-                        "fallbackVideoUrl": None,
-                    }
-
-            # Fallback 1: webapp.music-detail structure
-            detail = scope.get("webapp.music-detail", {}).get("musicInfo", {})
-            music = detail.get("music", {})
-            author_obj = detail.get("author", {})
-            if music and music.get("playUrl"):
-                mid = str(music.get("id") or music_id or "tiktok_sound")
-                author = (author_obj.get("nickname") or music.get("authorName") or "TikTok Creator").strip()
-                title = _disambiguate_title(music.get("title") or "", author, mid, item_list)
-                return {
-                    "id": mid,
-                    "title": title,
-                    "author": author,
-                    "durationMs": int(float(music.get("duration") or 0) * 1000),
-                    "thumbnailUrl": music.get("coverLarge") or music.get("coverMedium") or "",
-                    "playUrls": [music["playUrl"]],
-                    "fallbackVideoUrl": None,
-                }
-
-            # Fallback 2: extract audio from the first video using this sound via yt-dlp
-            if isinstance(item_list, list) and item_list:
-                first_item = item_list[0]
-                vid_id = first_item.get("id")
-                if vid_id:
-                    mid = str(music_id or vid_id)
-                    author = (basic.get("authorName") or "TikTok Creator").strip()
-                    title = _disambiguate_title(basic.get("title") or "", author, mid, item_list)
-                    return {
-                        "id": mid,
-                        "title": title,
-                        "author": author,
-                        "durationMs": int(float(basic.get("duration") or 0) * 1000),
-                        "thumbnailUrl": "",
-                        "playUrls": [],
-                        "fallbackVideoUrl": f"https://www.tiktok.com/@tiktok/video/{vid_id}",
-                    }
-
-            last_err = RuntimeError("Could not find playUrl or fallback video in TikTok music metadata")
+            html = _http_get_html(h5_url, _MOBILE_UA)
+            result = _parse_rehydration_playurl(html, music_id or "")
+            if result:
+                return result
+            last_err = RuntimeError("No playUrl in mobile rehydration data")
         except Exception as e:
             last_err = e
 
-    raise RuntimeError(f"TikTok music fetch failed after retries: {last_err}")
+    # ── Strategy 2: Desktop UA (different CDN path) ───────────────────────
+    try:
+        html = _http_get_html(h5_url, _DESKTOP_UA)
+        result = _parse_rehydration_playurl(html, music_id or "")
+        if result:
+            return result
+    except Exception as e:
+        last_err = e
+
+    # ── Strategy 3: TikTok internal API ──────────────────────────────────
+    if music_id:
+        try:
+            api_url = (
+                f"https://www.tiktok.com/api/music/detail/"
+                f"?musicId={music_id}&aid=1988&app_language=es&app_name=tiktok_web"
+            )
+            req = urllib.request.Request(
+                api_url,
+                headers={
+                    "User-Agent": _DESKTOP_UA,
+                    "Referer": "https://www.tiktok.com/",
+                    "Accept": "application/json, text/plain, */*",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                api_data = json.loads(resp.read().decode("utf-8", "ignore"))
+
+            music_info = api_data.get("musicInfo", {})
+            music_obj = music_info.get("music", {})
+            author_obj = music_info.get("author", {})
+            play_url = music_obj.get("playUrl") or music_obj.get("playUrl_2")
+            if play_url:
+                mid = str(music_obj.get("id") or music_id)
+                author = (author_obj.get("nickname") or music_obj.get("authorName") or "TikTok Creator").strip()
+                title = _disambiguate_title(music_obj.get("title") or "", author, mid, [])
+                return {
+                    "id": mid, "title": title, "author": author,
+                    "durationMs": int(float(music_obj.get("duration") or 0) * 1000),
+                    "thumbnailUrl": music_obj.get("coverLarge") or music_obj.get("coverMedium") or "",
+                    "playUrls": [play_url], "fallbackVideoUrl": None,
+                }
+        except Exception as e:
+            last_err = e
+
+    # ── Strategy 4: yt-dlp on www /music/ URL ────────────────────────────
+    if music_id:
+        try:
+            opts = {
+                "format": "bestaudio/best",
+                "quiet": True,
+                "no_warnings": True,
+                "skip_download": True,
+                "http_headers": {"User-Agent": _MOBILE_UA},
+            }
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(www_url, download=False) or {}
+            # yt-dlp on /music/ URLs returns a playlist of videos using that sound
+            entries = info.get("entries") or ([info] if info.get("url") else [])
+            if entries:
+                entry = entries[0]
+                # We can't get a direct mp3 URL this way — use as fallback video
+                vid_url = entry.get("webpage_url") or entry.get("url") or ""
+                if vid_url:
+                    mid = str(music_id)
+                    author = (entry.get("uploader") or entry.get("creator") or "TikTok Creator").strip()
+                    title = _disambiguate_title(
+                        entry.get("track") or entry.get("title") or "", author, mid, []
+                    )
+                    return {
+                        "id": mid, "title": title, "author": author,
+                        "durationMs": int(float(entry.get("duration") or 0) * 1000),
+                        "thumbnailUrl": entry.get("thumbnail") or "",
+                        "playUrls": [],
+                        "fallbackVideoUrl": vid_url,
+                    }
+        except Exception as e:
+            last_err = e
+
+    raise RuntimeError(f"TikTok music fetch failed after all strategies: {last_err}")
 
 
 def _build_youtube_options(temporary_dir: Path, player_clients: list, on_progress) -> dict:
