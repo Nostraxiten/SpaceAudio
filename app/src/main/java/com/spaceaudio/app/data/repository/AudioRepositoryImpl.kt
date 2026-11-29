@@ -238,8 +238,21 @@ class AudioRepositoryImpl(
     }
 
     override suspend fun insertRestoredTrack(track: TrackEntity): Long = withContext(Dispatchers.IO) {
-        val existing = trackDao.getTrackByPath(track.filePath)
-        if (existing != null) return@withContext existing.id
+        // 1. Exact file path already in DB → skip (file was already there)
+        val byPath = trackDao.getTrackByPath(track.filePath)
+        if (byPath != null) return@withContext byPath.id
+
+        // 2. Same originalUrl already in DB → skip (same download source)
+        val url = track.originalUrl?.takeIf { it.isNotBlank() }
+        if (url != null) {
+            val byUrl = trackDao.getTrackByOriginalUrl(url)
+            if (byUrl != null) return@withContext byUrl.id
+        }
+
+        // 3. Same title+artist already in DB → skip (same song from ZIP re-import)
+        val byMeta = trackDao.getTrackByTitleAndArtist(track.title, track.artist)
+        if (byMeta != null) return@withContext byMeta.id
+
         trackDao.insertTrack(track)
     }
 

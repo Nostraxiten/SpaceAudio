@@ -165,12 +165,24 @@ object ZipBackupManager {
 
             val processedTempFiles = HashSet<File>()
             var restoredCount = 0
+            // Pre-load existing originalUrls for fast dedup
+            val existingUrls = audioRepository.getExistingOriginalUrls().toMutableSet()
 
             // Restore manifest-backed tracks first, then any standalone audio files
             val orderedFiles = extractedFiles.values.distinct()
             for (tempFile in orderedFiles) {
                 if (!processedTempFiles.add(tempFile)) continue
                 val meta = manifestByEntry["audio/${tempFile.name}"] ?: manifestByEntry[tempFile.name]
+
+                // ── Pre-flight dedup checks BEFORE touching the filesystem ──────────
+                val originalUrl = meta?.optString("originalUrl", "")?.ifBlank { null }
+                val metaTitle  = meta?.optString("title", "")?.ifBlank { null }
+                val metaArtist = meta?.optString("artist", "")?.ifBlank { null }
+
+                // 1. Already have this URL → skip entirely (don't copy, don't insert)
+                if (originalUrl != null && originalUrl in existingUrls) {
+                    continue
+                }
 
                 val folderName = meta?.optString("folderName", "Downloads")?.ifBlank { "Downloads" } ?: "Downloads"
                 val destDir = if (folderName.equals("Downloads", ignoreCase = true)) {
@@ -180,22 +192,29 @@ object ZipBackupManager {
                     localStorageManager.getOrCreateFolder(folderName)
                 }
 
-                val destFile = uniqueFile(destDir, tempFile.name)
-                tempFile.copyTo(destFile, overwrite = true)
+                // 2. File with same name already exists in destination → reuse it, skip copy
+                val existingDestFile = File(destDir, tempFile.name)
+                val destFile = if (existingDestFile.isFile && existingDestFile.length() > 0L) {
+                    existingDestFile  // reuse existing file; insertRestoredTrack will dedup in DB
+                } else {
+                    // File doesn't exist yet — copy it
+                    val newFile = uniqueFile(destDir, tempFile.name)
+                    tempFile.copyTo(newFile, overwrite = true)
+                    newFile
+                }
 
                 val mediaInfo = localStorageManager.extractMediaInfo(destFile)
                 val now = System.currentTimeMillis()
-                val title = meta?.optString("title", "")?.ifBlank { null }
+                val title = metaTitle
                     ?: mediaInfo.title
                     ?: destFile.nameWithoutExtension
-                val artist = meta?.optString("artist", "")?.ifBlank { null }
+                val artist = metaArtist
                     ?: mediaInfo.artist
                     ?: "SpaceAudio"
                 val album = meta?.optString("album", "")?.ifBlank { null }
                     ?: mediaInfo.album
                     ?: "SpaceAudio"
                 val durationMs = meta?.optLong("durationMs", 0L)?.takeIf { it > 0 } ?: mediaInfo.durationMs
-                val originalUrl = meta?.optString("originalUrl", "")?.ifBlank { null }
                 val sourceProvider = meta?.optString("sourceProvider", "zip_import")?.ifBlank { "zip_import" } ?: "zip_import"
                 val isFavorite = meta?.optBoolean("isFavorite", false) ?: false
                 val addedTs = meta?.optLong("addedTimestamp", now)?.takeIf { it > 0 } ?: now
@@ -217,8 +236,12 @@ object ZipBackupManager {
                     isFavorite = isFavorite,
                     playCount = playCount
                 )
-                audioRepository.insertRestoredTrack(entity)
-                restoredCount++
+                // insertRestoredTrack does a final 3-level dedup check (path → url → title+artist)
+                val insertedId = audioRepository.insertRestoredTrack(entity)
+                if (insertedId > 0) {
+                    restoredCount++
+                    if (originalUrl != null) existingUrls.add(originalUrl)
+                }
             }
 
             // Restore local profile if included in the backup

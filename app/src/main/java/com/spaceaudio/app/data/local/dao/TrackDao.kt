@@ -51,6 +51,14 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE filePath = :filePath LIMIT 1")
     suspend fun getTrackByPath(filePath: String): TrackEntity?
 
+    /** Used during ZIP import to avoid duplicates when originalUrl is known. */
+    @Query("SELECT * FROM tracks WHERE originalUrl = :url AND originalUrl IS NOT NULL LIMIT 1")
+    suspend fun getTrackByOriginalUrl(url: String): TrackEntity?
+
+    /** Used during ZIP import when no originalUrl — match by title+artist. */
+    @Query("SELECT * FROM tracks WHERE title = :title AND artist = :artist LIMIT 1")
+    suspend fun getTrackByTitleAndArtist(title: String, artist: String): TrackEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTrack(track: TrackEntity): Long
 
