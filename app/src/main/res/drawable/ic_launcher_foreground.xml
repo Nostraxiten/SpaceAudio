@@ -4,10 +4,15 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Clean orbital sound mark: an open orbit around a compact three-bar waveform. -->
     <path
-        android:fillColor="#00E5FF"
-        android:pathData="M54,24c-16.57,0 -30,13.43 -30,30c0,16.57 13.43,30 30,30c16.57,0 30,-13.43 30,-30c0,-16.57 -13.43,-30 -30,-30zM54,78c-13.25,0 -24,-10.75 -24,-24c0,-13.25 10.75,-24 24,-24c13.25,0 24,10.75 24,24c0,13.25 -10.75,24 -24,24z" />
-    <path
-        android:fillColor="#9D4EDD"
-        android:pathData="M60,42v18.55c-1.35,-0.81 -2.93,-1.28 -4.63,-1.28c-4.81,0 -8.71,3.9 -8.71,8.71s3.9,8.71 8.71,8.71s8.71,-3.9 8.71,-8.71V48h8V42H60z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#EAFBFF"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M79,35c-5.8,-8.1 -15,-13 -25,-13c-17.7,0 -32,14.3 -32,32s14.3,32 32,32c10,0 19.2,-4.9 25,-13" />
+    <path android:fillColor="#00D7E8" android:pathData="M34,47h8v14h-8z" />
+    <path android:fillColor="#00D7E8" android:pathData="M49,36h8v36h-8z" />
+    <path android:fillColor="#00D7E8" android:pathData="M64,44h8v20h-8z" />
+    <path android:fillColor="#A98BFF" android:pathData="M79,24a4,4 0,1 0,0 8a4,4 0,1 0,0 -8" />
 </vector>

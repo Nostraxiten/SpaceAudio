@@ -49,9 +49,9 @@ class MusicService : MediaSessionService() {
         val app = application as SpaceAudioApplication
         val playerController = app.appContainer.playerController
         val basePlayer = playerController.exoPlayer
-        val randomCommand = SessionCommand(ACTION_PLAY_RANDOM, Bundle.EMPTY)
+        val randomCommand = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
         val randomButton = CommandButton.Builder()
-            .setDisplayName("Aleatoria")
+            .setDisplayName("Aleatorio continuo")
             .setIconResId(R.drawable.ic_shuffle)
             .setSessionCommand(randomCommand)
             .build()
@@ -131,8 +131,8 @@ class MusicService : MediaSessionService() {
                 customCommand: SessionCommand,
                 args: Bundle
             ): ListenableFuture<SessionResult> {
-                if (customCommand.customAction == ACTION_PLAY_RANDOM) {
-                    playerController.playRandomTrack()
+                if (customCommand.customAction == ACTION_TOGGLE_SHUFFLE) {
+                    playerController.toggleShuffle()
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
                 return super.onCustomCommand(session, controller, customCommand, args)
@@ -216,6 +216,6 @@ class MusicService : MediaSessionService() {
     companion object {
         const val CHANNEL_ID = "space_audio_playback_channel"
         const val NOTIFICATION_ID = 1001
-        const val ACTION_PLAY_RANDOM = "com.spaceaudio.app.ACTION_PLAY_RANDOM"
+        const val ACTION_TOGGLE_SHUFFLE = "com.spaceaudio.app.ACTION_TOGGLE_SHUFFLE"
     }
 }

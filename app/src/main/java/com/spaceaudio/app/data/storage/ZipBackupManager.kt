@@ -1,5 +1,6 @@
 package com.spaceaudio.app.data.storage
 
+import android.net.Uri
 import com.spaceaudio.app.data.local.entity.TrackEntity
 import com.spaceaudio.app.data.repository.AudioRepository
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,7 @@ object ZipBackupManager {
     private const val MANIFEST_NAME = "spaceaudio_manifest.json"
     private const val PROFILE_JSON_NAME = "profile.json"
     private const val PROFILE_AVATAR_NAME = "profile_avatar.jpg"
+    private const val PROFILE_BANNER_NAME = "profile_banner.jpg"
     private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "ogg", "flac", "wav")
 
     suspend fun exportToZip(
@@ -40,6 +42,7 @@ object ZipBackupManager {
             val total = validTracks.size
             val manifest = JSONArray()
             val usedEntryNames = HashSet<String>()
+            val artworkEntryByTrack = mutableMapOf<Long, String>()
             var exportedCount = 0
 
             ZipOutputStream(BufferedOutputStream(outputStream)).use { zos ->
@@ -64,6 +67,22 @@ object ZipBackupManager {
                     }
                     zos.closeEntry()
 
+                    val artworkUri = track.thumbnailUri?.let(Uri::parse)
+                    val artworkFile = artworkUri?.let { uri ->
+                        when (uri.scheme) {
+                            "file" -> uri.path?.let(::File)
+                            null -> File(track.thumbnailUri!!)
+                            else -> null
+                        }
+                    }?.takeIf { it.isFile && it.length() > 0L }
+                    if (artworkFile != null) {
+                        val artworkEntry = "artwork/${track.id}_${artworkFile.name}"
+                        zos.putNextEntry(ZipEntry(artworkEntry))
+                        artworkFile.inputStream().use { it.copyTo(zos, bufferSize = 16 * 1024) }
+                        zos.closeEntry()
+                        artworkEntryByTrack[track.id] = artworkEntry
+                    }
+
                     manifest.put(
                         JSONObject().apply {
                             put("entryPath", entryPath)
@@ -79,6 +98,8 @@ object ZipBackupManager {
                             put("addedTimestamp", track.addedTimestamp)
                             put("isFavorite", track.isFavorite)
                             put("playCount", track.playCount)
+                            put("thumbnailUri", track.thumbnailUri ?: "")
+                            put("artworkEntry", artworkEntryByTrack[track.id] ?: "")
                         }
                     )
                     exportedCount++
@@ -99,6 +120,11 @@ object ZipBackupManager {
                         avatar.inputStream().use { it.copyTo(zos, bufferSize = 16 * 1024) }
                         zos.closeEntry()
                     }
+                    pm.getBannerFile()?.let { banner ->
+                        zos.putNextEntry(ZipEntry(PROFILE_BANNER_NAME))
+                        banner.inputStream().use { it.copyTo(zos, bufferSize = 16 * 1024) }
+                        zos.closeEntry()
+                    }
                 }
             }
 
@@ -116,9 +142,11 @@ object ZipBackupManager {
         val tempDir = File(cacheDir, "zip_restore_${System.currentTimeMillis()}").apply { mkdirs() }
         try {
             val extractedFiles = mutableMapOf<String, File>()
+            val extractedArtwork = mutableMapOf<String, File>()
             var manifestJson: String? = null
             var profileJsonStr: String? = null
             var avatarBytes: ByteArray? = null
+            var bannerBytes: ByteArray? = null
 
             ZipInputStream(BufferedInputStream(inputStream)).use { zis ->
                 var entry = zis.nextEntry
@@ -131,6 +159,16 @@ object ZipBackupManager {
                             profileJsonStr = zis.readBytes().toString(Charsets.UTF_8)
                         } else if (safeName == PROFILE_AVATAR_NAME) {
                             avatarBytes = zis.readBytes()
+                        } else if (safeName == PROFILE_BANNER_NAME) {
+                            bannerBytes = zis.readBytes()
+                        } else if (safeName.startsWith("artwork/")) {
+                            val imageName = File(safeName).name
+                            val ext = imageName.substringAfterLast('.', "").lowercase()
+                            if (ext in setOf("jpg", "jpeg", "png", "webp")) {
+                                val outFile = uniqueFile(tempDir, imageName)
+                                outFile.outputStream().use { zis.copyTo(it, bufferSize = 16 * 1024) }
+                                extractedArtwork[safeName] = outFile
+                            }
                         } else {
                             val baseName = File(safeName).name
                             val ext = baseName.substringAfterLast('.', "").lowercase()
@@ -204,6 +242,17 @@ object ZipBackupManager {
                 }
 
                 val mediaInfo = localStorageManager.extractMediaInfo(destFile)
+                val artworkEntry = meta?.optString("artworkEntry", "")?.ifBlank { null }
+                val artworkTemp = artworkEntry?.let(extractedArtwork::get)
+                val artworkPath = if (artworkTemp != null) {
+                    val artworkFile = uniqueFile(localStorageManager.getArtworkDirectory(), artworkTemp.name)
+                    artworkTemp.copyTo(artworkFile, overwrite = true)
+                    Uri.fromFile(artworkFile).toString()
+                } else {
+                    meta?.optString("thumbnailUri", "")?.ifBlank { null }?.takeUnless {
+                        Uri.parse(it).scheme == "file"
+                    }
+                }
                 val now = System.currentTimeMillis()
                 val title = metaTitle
                     ?: mediaInfo.title
@@ -230,6 +279,7 @@ object ZipBackupManager {
                     mimeType = meta?.optString("mimeType", "audio/mpeg") ?: "audio/mpeg",
                     originalUrl = originalUrl,
                     sourceProvider = sourceProvider,
+                    thumbnailUri = artworkPath,
                     folderName = folderName,
                     addedTimestamp = addedTs,
                     isNewUntilTimestamp = now + (5 * 60 * 1000L),
@@ -251,6 +301,9 @@ object ZipBackupManager {
                 }
                 avatarBytes?.let { bytes ->
                     pm.updateAvatarBytes(bytes)
+                }
+                bannerBytes?.let { bytes ->
+                    pm.updateBannerBytes(bytes)
                 }
             }
 

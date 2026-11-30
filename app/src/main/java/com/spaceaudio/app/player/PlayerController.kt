@@ -42,6 +42,8 @@ class PlayerController(
     private var originalQueue: List<TrackEntity> = emptyList()
     private val shuffleHistory = ArrayDeque<Int>()
     private var positionTickerJob: Job? = null
+    private var sleepTimerJob: Job? = null
+    private var crossfadeJob: Job? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
     var onTrackDurationDiscovered: ((trackId: Long, durationMs: Long) -> Unit)? = null
 
@@ -103,6 +105,24 @@ class PlayerController(
                 val mediaId = mediaItem?.mediaId?.toLongOrNull() ?: return
                 val state = _playerState.value
                 val newIndex = state.queue.indexOfFirst { it.id == mediaId }
+                if (state.stopAfterCurrentTrack && (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)) {
+                    // ExoPlayer has already selected the following item at this callback.
+                    // Pause it immediately at position zero: the previous song has finished.
+                    exoPlayer.pause()
+                    if (newIndex >= 0) exoPlayer.seekTo(newIndex, 0L)
+                    _playerState.update {
+                        it.copy(
+                            currentTrack = state.queue.getOrNull(newIndex) ?: it.currentTrack,
+                            currentIndex = newIndex.takeIf { index -> index >= 0 } ?: it.currentIndex,
+                            currentPositionMs = 0L,
+                            stopAfterCurrentTrack = false,
+                            sleepTimerMinutes = null,
+                            isPlaying = false
+                        )
+                    }
+                    sleepTimerJob?.cancel()
+                    return
+                }
                 if (newIndex >= 0 && (newIndex != state.currentIndex || state.currentTrack?.id != mediaId)) {
                     val newTrack = state.queue[newIndex]
                     _playerState.update {
@@ -112,6 +132,12 @@ class PlayerController(
                             durationMs = newTrack.durationMs
                         )
                     }
+                }
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    startCrossfadeIn()
+                } else {
+                    crossfadeJob?.cancel()
+                    exoPlayer.volume = 1f
                 }
             }
 
@@ -167,8 +193,13 @@ class PlayerController(
                     val pos = exoPlayer.currentPosition
                     val dur = exoPlayer.duration.takeIf { it > 0 } ?: _playerState.value.durationMs
                     _playerState.update { it.copy(currentPositionMs = pos, durationMs = dur) }
+                    val fadeMs = _playerState.value.crossfadeDurationMs
+                    if (fadeMs > 0 && dur > 0) {
+                        val remaining = dur - pos
+                        if (remaining in 1..fadeMs) exoPlayer.volume = (remaining.toFloat() / fadeMs).coerceIn(0f, 1f)
+                    }
                 }
-                delay(300)
+                delay(if (_playerState.value.crossfadeDurationMs > 0L) 50 else 250)
             }
         }
     }
@@ -202,6 +233,8 @@ class PlayerController(
     // ---------------------------------------------------------------------------
 
     fun playTrack(track: TrackEntity, trackList: List<TrackEntity> = listOf(track)) {
+        crossfadeJob?.cancel()
+        exoPlayer.volume = 1f
         originalQueue = trackList
         shuffleHistory.clear()
         val targetIndex = trackList.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
@@ -458,11 +491,59 @@ class PlayerController(
         _playerState.update { it.copy(playbackSpeed = clamped) }
     }
 
+    fun setCrossfadeDuration(durationMs: Long) {
+        val valid = if (durationMs <= 0L) 0L else durationMs.coerceIn(1000L, 10_000L)
+        _playerState.update { it.copy(crossfadeDurationMs = valid) }
+        if (valid == 0L) {
+            crossfadeJob?.cancel()
+            exoPlayer.volume = 1f
+        }
+    }
+
+    private fun startCrossfadeIn() {
+        val duration = _playerState.value.crossfadeDurationMs
+        if (duration <= 0) return
+        crossfadeJob?.cancel()
+        exoPlayer.volume = 0f
+        crossfadeJob = scope.launch {
+            repeat(40) { step ->
+                exoPlayer.volume = (step + 1).toFloat() / 40f
+                delay((duration / 40).coerceAtLeast(1L))
+            }
+            exoPlayer.volume = 1f
+        }
+    }
+
+    fun setSleepTimer(minutes: Int?) {
+        sleepTimerJob?.cancel()
+        if (minutes == null || minutes <= 0) {
+            _playerState.update { it.copy(sleepTimerMinutes = null) }
+            return
+        }
+        _playerState.update { it.copy(sleepTimerMinutes = minutes, stopAfterCurrentTrack = false) }
+        sleepTimerJob = scope.launch {
+            delay(minutes * 60_000L)
+            pause()
+            _playerState.update { it.copy(sleepTimerMinutes = null) }
+        }
+    }
+
+    fun setStopAfterCurrentTrack(enabled: Boolean) {
+        sleepTimerJob?.cancel()
+        _playerState.update { it.copy(stopAfterCurrentTrack = enabled, sleepTimerMinutes = null) }
+    }
+
     // ---------------------------------------------------------------------------
     // Internal auto-advance logic
     // ---------------------------------------------------------------------------
 
     private fun handleTrackEnded() {
+        if (_playerState.value.stopAfterCurrentTrack) {
+            _playerState.update { it.copy(stopAfterCurrentTrack = false, isPlaying = false) }
+            exoPlayer.pause()
+            exoPlayer.seekTo(0)
+            return
+        }
         when (_playerState.value.repeatMode) {
             RepeatMode.ONE -> {
                 seekTo(0)

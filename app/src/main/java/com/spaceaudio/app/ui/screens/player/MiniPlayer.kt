@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.spaceaudio.app.player.PlayerState
+import com.spaceaudio.app.data.storage.AppThemeState
 import com.spaceaudio.app.ui.theme.NeonCyan
 import com.spaceaudio.app.ui.theme.SpaceCardBg
 import com.spaceaudio.app.ui.theme.SpaceCardBorder
@@ -65,7 +66,7 @@ fun MiniPlayer(
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .shadow(16.dp, RoundedCornerShape(16.dp), spotColor = NeonCyan.copy(alpha = 0.3f))
             .clip(RoundedCornerShape(16.dp))
-            .background(SpaceCardBg.copy(alpha = 0.95f))
+            .background(SpaceCardBg.copy(alpha = AppThemeState.miniPlayerTransparency))
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { dragOffsetX = 0f },
@@ -87,11 +88,11 @@ fun MiniPlayer(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = if (AppThemeState.miniPlayerCompact) 5.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Artwork / Icon
-                Box(
+                if (AppThemeState.miniPlayerShowArtwork) Box(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(RoundedCornerShape(10.dp))
@@ -146,7 +147,7 @@ fun MiniPlayer(
                     )
                 }
 
-                IconButton(
+                if (AppThemeState.miniPlayerShowNext) IconButton(
                     onClick = onSkipNext,
                     enabled = playerState.hasNext
                 ) {

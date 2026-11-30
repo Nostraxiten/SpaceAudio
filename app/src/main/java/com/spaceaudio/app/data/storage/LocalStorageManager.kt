@@ -11,6 +11,8 @@ import java.io.File
  */
 class LocalStorageManager(private val context: Context) {
 
+    fun getArtworkDirectory(): File = File(context.filesDir, "track_artwork").apply { mkdirs() }
+
     /**
      * Retrieves the SpaceAudio Downloads directory.
      * Ensures it exists on disk.

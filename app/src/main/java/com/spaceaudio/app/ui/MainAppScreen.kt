@@ -72,6 +72,7 @@ import com.spaceaudio.app.ui.theme.NeonCyan
 import com.spaceaudio.app.ui.theme.SpaceBlack
 import com.spaceaudio.app.ui.theme.SpaceCardBg
 import com.spaceaudio.app.ui.theme.SpaceDarkBg
+import com.spaceaudio.app.ui.theme.SpaceBackgroundBrush
 import com.spaceaudio.app.ui.theme.SpaceSurfaceSubtle
 import com.spaceaudio.app.ui.theme.TextMuted
 import com.spaceaudio.app.ui.theme.TextPrimary
@@ -105,9 +106,19 @@ fun MainAppScreen(
     var trackToMove by remember { mutableStateOf<TrackEntity?>(null) }
 
     val folders by appContainer.audioRepository.getAllFolders().collectAsState(initial = emptyList())
+    val profileTracks by appContainer.audioRepository.getAllTracks().collectAsState(initial = emptyList())
 
+    val importDraftPreferences = remember {
+        context.getSharedPreferences("space_audio_import_drafts", android.content.Context.MODE_PRIVATE)
+    }
+    val restoredBatchDraft = remember { importDraftPreferences.getString("batch_urls", "").orEmpty() }
     val importViewModel = remember {
-        ImportAudioViewModel(appContainer.audioRepository, appContainer.batchDownloadManager).also { vm ->
+        ImportAudioViewModel(
+            appContainer.audioRepository,
+            appContainer.batchDownloadManager,
+            initialBatchDraft = restoredBatchDraft,
+            onBatchDraftChanged = { draft -> importDraftPreferences.edit().putString("batch_urls", draft).apply() }
+        ).also { vm ->
             if (!initialSharedUrl.isNullOrBlank()) {
                 vm.onUrlChanged(initialSharedUrl)
             }
@@ -129,8 +140,9 @@ fun MainAppScreen(
         isFullPlayerExpanded = false
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(SpaceDarkBg)) {
+    Box(modifier = Modifier.fillMaxSize().background(SpaceBackgroundBrush)) {
         Scaffold(
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 Column(
@@ -189,7 +201,7 @@ fun MainAppScreen(
         ) { innerPadding ->
             NavHost(
                 navController = navController,
-                startDestination = if (!initialSharedUrl.isNullOrBlank()) Screen.Import.route else Screen.Library.route,
+                startDestination = if (!initialSharedUrl.isNullOrBlank() || restoredBatchDraft.isNotBlank()) Screen.Import.route else Screen.Library.route,
                 modifier = Modifier.padding(innerPadding)
             ) {
                 composable(Screen.Library.route) {
@@ -212,7 +224,8 @@ fun MainAppScreen(
                         },
                         onNavigateToImport = {
                             navController.navigate(Screen.Import.route)
-                        }
+                        },
+                        profileManager = appContainer.profileManager
                     )
                 }
 
@@ -263,7 +276,8 @@ fun MainAppScreen(
 
                 composable(Screen.Profile.route) {
                     ProfileScreen(
-                        profileManager = appContainer.profileManager
+                        profileManager = appContainer.profileManager,
+                        tracks = profileTracks
                     )
                 }
             }
@@ -284,6 +298,9 @@ fun MainAppScreen(
                 onToggleShuffle = { playerController.toggleShuffle() },
                 onCycleRepeat = { playerController.cycleRepeatMode() },
                 onSpeedChange = { speed -> playerController.setPlaybackSpeed(speed) },
+                onSleepTimer = { minutes -> playerController.setSleepTimer(minutes) },
+                onStopAfterTrack = { enabled -> playerController.setStopAfterCurrentTrack(enabled) },
+                onCrossfadeChange = { duration -> playerController.setCrossfadeDuration(duration) },
                 onTrackSelect = { track -> playerController.playTrack(track, playerState.queue) },
                 onRemoveFromQueue = { index -> playerController.removeFromQueue(index) },
                 onReorderQueue = { from, to -> playerController.reorderQueue(from, to) },

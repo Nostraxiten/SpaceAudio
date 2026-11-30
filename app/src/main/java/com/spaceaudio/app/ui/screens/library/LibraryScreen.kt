@@ -1,6 +1,9 @@
 package com.spaceaudio.app.ui.screens.library
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +28,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicOff
 import androidx.compose.material.icons.filled.PlayArrow
@@ -55,9 +60,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.spaceaudio.app.data.local.entity.TrackEntity
+import com.spaceaudio.app.data.storage.ProfileManager
+import com.spaceaudio.app.data.storage.AppThemeState
 import com.spaceaudio.app.player.PlayerState
 import com.spaceaudio.app.ui.components.NeonButton
 import com.spaceaudio.app.ui.components.TrackItem
@@ -68,11 +76,13 @@ import com.spaceaudio.app.ui.theme.NeonCyan
 import com.spaceaudio.app.ui.theme.SpaceCardBg
 import com.spaceaudio.app.ui.theme.SpaceCardBorder
 import com.spaceaudio.app.ui.theme.SpaceDarkBg
+import com.spaceaudio.app.ui.theme.SpaceBackgroundBrush
 import com.spaceaudio.app.ui.theme.SpaceSurfaceSubtle
 import com.spaceaudio.app.ui.theme.TextMuted
 import com.spaceaudio.app.ui.theme.TextPrimary
 import com.spaceaudio.app.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
+import java.io.File
 
 @Composable
 fun LibraryScreen(
@@ -83,10 +93,13 @@ fun LibraryScreen(
     onAddToQueue: (TrackEntity) -> Unit,
     onMoveToFolder: (TrackEntity) -> Unit,
     onNavigateToImport: () -> Unit,
+    profileManager: ProfileManager? = null,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val tracks by viewModel.tracks.collectAsState()
+    val folderNames by viewModel.folderNames.collectAsState()
+    val playlists by viewModel.playlists.collectAsState()
 
     // 1-second ticker to re-evaluate the 5-minute [NEW] badge expiration dynamically
     var currentTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -100,6 +113,26 @@ fun LibraryScreen(
     var trackToEdit by remember { mutableStateOf<TrackEntity?>(null) }
     var selectedTrackIds by remember { mutableStateOf(emptySet<Long>()) }
     var showBulkDeleteConfirm by remember { mutableStateOf(false) }
+    var showBulkMoveDialog by remember { mutableStateOf(false) }
+    var showBulkPlaylistDialog by remember { mutableStateOf(false) }
+    var bulkPlaylistName by remember { mutableStateOf("") }
+    var stylePlaylistId by remember { mutableStateOf<Long?>(null) }
+    val context = LocalContext.current
+    val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        val editing = trackToEdit
+        if (uri != null && editing != null) runCatching {
+            val artworkDir = File(context.filesDir, "track_artwork").apply { mkdirs() }
+            val suffix = when (context.contentResolver.getType(uri)) {
+                "image/png" -> "png"
+                "image/webp" -> "webp"
+                else -> "jpg"
+            }
+            val artwork = File(artworkDir, "track_${editing.id}_${System.currentTimeMillis()}.$suffix")
+            context.contentResolver.openInputStream(uri)?.use { input -> artwork.outputStream().use(input::copyTo) }
+                ?: error("No se pudo leer la imagen")
+            viewModel.updateTrackArtwork(editing.id, Uri.fromFile(artwork).toString())
+        }
+    }
     val isSelectionMode = selectedTrackIds.isNotEmpty()
 
     BackHandler(enabled = isSelectionMode) {
@@ -109,7 +142,7 @@ fun LibraryScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(SpaceDarkBg)
+            .background(SpaceBackgroundBrush)
             .padding(top = 20.dp, start = 16.dp, end = 16.dp)
     ) {
         // Header (Spotify-style or Multi-Selection Action Bar)
@@ -155,6 +188,12 @@ fun LibraryScreen(
                             contentDescription = if (allFavorites) "Quitar favoritas" else "Marcar favoritas",
                             tint = LaserPink
                         )
+                    }
+                    IconButton(onClick = { showBulkPlaylistDialog = true }) {
+                        Icon(Icons.Default.PlaylistAdd, contentDescription = "Crear lista con seleccionadas", tint = NeonCyan)
+                    }
+                    IconButton(onClick = { showBulkMoveDialog = true }) {
+                        Icon(Icons.Default.DriveFileMove, contentDescription = "Mover seleccionadas", tint = NeonCyan)
                     }
                     IconButton(onClick = { showBulkDeleteConfirm = true }) {
                         Icon(imageVector = Icons.Default.DeleteOutline, contentDescription = "Borrar seleccionadas", tint = LaserPink)
@@ -314,6 +353,41 @@ fun LibraryScreen(
             }
         }
 
+        if (playlists.isNotEmpty()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 6.dp)
+            ) {
+                item {
+                    FilterChip(
+                        selected = uiState.selectedPlaylistId == null,
+                        onClick = { viewModel.onPlaylistSelected(null); profileManager?.applyContainerBackgroundStyle(null) },
+                        label = { Text("Todas") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = NebulaViolet.copy(alpha = 0.25f),
+                            selectedLabelColor = NeonCyan,
+                            containerColor = SpaceCardBg,
+                            labelColor = TextSecondary
+                        )
+                    )
+                }
+                items(playlists, key = { "playlist-${it.id}" }) { playlist ->
+                    FilterChip(
+                        selected = uiState.selectedPlaylistId == playlist.id,
+                        onClick = { viewModel.onPlaylistSelected(playlist.id); profileManager?.applyContainerBackgroundStyle("playlist:${playlist.id}") },
+                        label = { Text(playlist.name) },
+                        trailingIcon = { Text("✦", color = NeonCyan, modifier = Modifier.clickable { stylePlaylistId = playlist.id }.padding(start = 4.dp)) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = NebulaViolet.copy(alpha = 0.25f),
+                            selectedLabelColor = NeonCyan,
+                            containerColor = SpaceCardBg,
+                            labelColor = TextSecondary
+                        )
+                    )
+                }
+            }
+        }
+
         // Sort Order Chips (Recientes, Antiguas, A-Z, Z-A)
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -436,6 +510,9 @@ fun LibraryScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = { coverPicker.launch("image/*") }) {
+                        Text("Cambiar portada", color = NeonCyan)
+                    }
                     OutlinedTextField(
                         value = titleInput,
                         onValueChange = { titleInput = it },
@@ -513,6 +590,78 @@ fun LibraryScreen(
                     Text("Cancelar", color = TextSecondary)
                 }
             }
+        )
+    }
+
+    if (showBulkMoveDialog) {
+        val selectedTracks = tracks.filter { it.id in selectedTrackIds }
+        AlertDialog(
+            onDismissRequest = { showBulkMoveDialog = false },
+            containerColor = SpaceCardBg,
+            title = { Text("Mover ${selectedTracks.size} canciones", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (listOf("Downloads") + folderNames).distinct().forEach { folder ->
+                        TextButton(onClick = {
+                            viewModel.moveTracksToFolder(selectedTracks, folder)
+                            selectedTrackIds = emptySet()
+                            showBulkMoveDialog = false
+                        }) { Text(folder, color = TextPrimary) }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { showBulkMoveDialog = false }) { Text("Cancelar", color = TextSecondary) } }
+        )
+    }
+
+    if (showBulkPlaylistDialog) {
+        val selectedTracks = tracks.filter { it.id in selectedTrackIds }
+        AlertDialog(
+            onDismissRequest = { showBulkPlaylistDialog = false },
+            containerColor = SpaceCardBg,
+            title = { Text("Crear lista", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text("Añadir ${selectedTracks.size} canciones en el orden actual.", color = TextSecondary, fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = bulkPlaylistName,
+                        onValueChange = { bulkPlaylistName = it },
+                        label = { Text("Nombre de la lista") },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.createPlaylistWithTracks(bulkPlaylistName, selectedTracks)
+                    selectedTrackIds = emptySet()
+                    bulkPlaylistName = ""
+                    showBulkPlaylistDialog = false
+                }, enabled = bulkPlaylistName.isNotBlank()) { Text("Crear", color = NeonCyan) }
+            },
+            dismissButton = { TextButton(onClick = { showBulkPlaylistDialog = false }) { Text("Cancelar", color = TextSecondary) } }
+        )
+    }
+
+    stylePlaylistId?.let { playlistId ->
+        AlertDialog(
+            onDismissRequest = { stylePlaylistId = null },
+            containerColor = SpaceCardBg,
+            title = { Text("Fondo de ${playlists.firstOrNull { it.id == playlistId }?.name.orEmpty()}", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text("Elige un degradado para esta lista; se aplicará al seleccionarla.", color = TextSecondary, fontSize = 12.sp)
+                    AppThemeState.backgroundStyles.forEach { style ->
+                        TextButton(onClick = { profileManager?.saveContainerBackgroundStyle("playlist:$playlistId", style.id); stylePlaylistId = null }) {
+                            Text(style.name, color = TextPrimary)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { stylePlaylistId = null }) { Text("Cerrar", color = TextSecondary) } }
         )
     }
 }

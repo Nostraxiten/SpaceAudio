@@ -185,6 +185,10 @@ class AudioRepositoryImpl(
         }
     }
 
+    override suspend fun updateTrackArtwork(trackId: Long, thumbnailUri: String) {
+        trackDao.updateTrackArtwork(trackId, thumbnailUri)
+    }
+
     override suspend fun deleteTrack(track: TrackEntity, deleteLocalFile: Boolean) {
         trackDao.deleteTrack(track)
         if (deleteLocalFile) {
@@ -198,6 +202,12 @@ class AudioRepositoryImpl(
 
     override suspend fun addTrackToPlaylist(playlistId: Long, trackId: Long) {
         playlistDao.insertTrackToPlaylist(PlaylistTrackCrossRef(playlistId, trackId))
+    }
+
+    override suspend fun addTracksToPlaylist(playlistId: Long, tracks: List<TrackEntity>) {
+        tracks.forEachIndexed { index, track ->
+            playlistDao.insertTrackToPlaylist(PlaylistTrackCrossRef(playlistId, track.id, index))
+        }
     }
 
     override suspend fun createFolder(name: String): Result<FolderEntity> = withContext(Dispatchers.IO) {

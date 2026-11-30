@@ -52,11 +52,14 @@ class BatchDownloadManager(
     fun startBatch(urls: List<String>, targetFolder: String = "Downloads") {
         if (urls.isEmpty() || _state.value.isRunning) return
 
+        val previousFailures = _state.value.failedItems
+
         _state.value = BatchDownloadState(
             isRunning = true,
             totalCount = urls.size,
             currentIndex = 0,
-            currentUrl = "Iniciando descarga en segundo plano..."
+            currentUrl = "Iniciando descarga en segundo plano...",
+            failedItems = previousFailures
         )
 
         // Start foreground service + WakeLock so Android won't throttle or pause with screen off
@@ -68,17 +71,16 @@ class BatchDownloadManager(
 
         activeJob = scope.launch {
             val existingUrls = audioRepository.getExistingOriginalUrls().toMutableSet()
+            existingUrls.toList().forEach { existing ->
+                normalizeSourceUrl(existing)?.let(existingUrls::add)
+            }
             val succeeded = mutableListOf<TrackEntity>()
             val failed = mutableListOf<BatchFailureItem>()
             var skippedCount = 0
 
             try {
                 for ((index, url) in urls.withIndex()) {
-                    val normalizedUrl = when {
-                        TikTokUrlParser.isTikTokUrl(url) -> TikTokUrlParser.normalize(url)
-                        YouTubeUrlParser.extractVideoId(url) != null -> YouTubeUrlParser.normalize(url)
-                        else -> url.trim()
-                    }
+                    val normalizedUrl = normalizeSourceUrl(url) ?: url.trim()
 
                     if (url in existingUrls || normalizedUrl in existingUrls) {
                         skippedCount++
@@ -132,4 +134,12 @@ class BatchDownloadManager(
         if (_state.value.isRunning) return
         _state.value = BatchDownloadState()
     }
+
+    private fun normalizeSourceUrl(url: String): String? = runCatching {
+        when {
+            TikTokUrlParser.isTikTokUrl(url) -> TikTokUrlParser.normalize(url)
+            YouTubeUrlParser.extractVideoId(url) != null -> YouTubeUrlParser.normalize(url)
+            else -> url.trim().takeIf { it.isNotBlank() }
+        }
+    }.getOrNull()
 }

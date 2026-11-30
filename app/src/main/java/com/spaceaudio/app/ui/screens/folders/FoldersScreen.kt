@@ -86,6 +86,7 @@ import com.spaceaudio.app.ui.theme.SpaceBlack
 import com.spaceaudio.app.ui.theme.SpaceCardBg
 import com.spaceaudio.app.ui.theme.SpaceCardBorder
 import com.spaceaudio.app.ui.theme.SpaceDarkBg
+import com.spaceaudio.app.ui.theme.SpaceBackgroundBrush
 import com.spaceaudio.app.ui.theme.SpaceSurfaceSubtle
 import com.spaceaudio.app.ui.theme.TextMuted
 import com.spaceaudio.app.ui.theme.TextPrimary
@@ -205,7 +206,7 @@ fun FoldersScreen(
         Column(
             modifier = modifier
                 .fillMaxSize()
-                .background(SpaceDarkBg)
+                .background(SpaceBackgroundBrush)
                 .padding(top = 20.dp, start = 16.dp, end = 16.dp)
         ) {
             // Header: either selection action bar or normal header
@@ -461,7 +462,7 @@ fun FoldersScreen(
         Column(
             modifier = modifier
                 .fillMaxSize()
-                .background(SpaceDarkBg)
+                .background(SpaceBackgroundBrush)
                 .padding(top = 20.dp, start = 16.dp, end = 16.dp)
         ) {
             Row(

@@ -44,6 +44,7 @@ data class ImportUiState(
     // Batch ("Lista") state
     val batchTextInput: String = "",
     val parsedBatchUrls: List<String> = emptyList(),
+    val isRestoredBatchDraft: Boolean = false,
     val isBatchDownloading: Boolean = false,
     val batchTotalCount: Int = 0,
     val batchCurrentIndex: Int = 0,
@@ -56,16 +57,26 @@ data class ImportUiState(
 
 class ImportAudioViewModel(
     private val audioRepository: AudioRepository,
-    private val batchDownloadManager: BatchDownloadManager? = null
+    private val batchDownloadManager: BatchDownloadManager? = null,
+    initialBatchDraft: String = "",
+    private val onBatchDraftChanged: (String) -> Unit = {}
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(ImportUiState())
+    private val _uiState = MutableStateFlow(
+        ImportUiState(
+            batchTextInput = initialBatchDraft,
+            parsedBatchUrls = UrlListParser.parseUrls(initialBatchDraft),
+            isRestoredBatchDraft = initialBatchDraft.isNotBlank()
+        )
+    )
     val uiState: StateFlow<ImportUiState> = _uiState.asStateFlow()
 
     init {
         batchDownloadManager?.let { manager ->
             viewModelScope.launch {
+                var observedRunningBatch = false
                 manager.state.collect { batch ->
+                    if (batch.isRunning) observedRunningBatch = true
                     _uiState.update {
                         it.copy(
                             isBatchDownloading = batch.isRunning,
@@ -75,8 +86,13 @@ class ImportAudioViewModel(
                             batchSucceededTracks = batch.succeededTracks,
                             batchSkippedCount = batch.skippedCount,
                             batchFailedItems = batch.failedItems.map { f -> BatchFailure(f.url, f.reason) },
-                            batchCompleted = batch.completed
+                            batchCompleted = batch.completed,
+                            isRestoredBatchDraft = if (batch.completed && batch.failedItems.isEmpty()) false else it.isRestoredBatchDraft
                         )
+                    }
+                    if (observedRunningBatch && batch.completed && !batch.isRunning) {
+                        if (batch.failedItems.isEmpty()) onBatchDraftChanged("")
+                        observedRunningBatch = false
                     }
                 }
             }
@@ -222,18 +238,21 @@ class ImportAudioViewModel(
             it.copy(
                 batchTextInput = rawText,
                 parsedBatchUrls = urls,
+                isRestoredBatchDraft = false,
                 batchCompleted = false,
                 errorMessage = null
             )
         }
+        onBatchDraftChanged(rawText)
     }
 
-    fun startBatchImport() {
+    fun startBatchImport(urlOverride: List<String>? = null) {
         val state = _uiState.value
-        val urls = state.parsedBatchUrls
+        val urls = urlOverride ?: state.parsedBatchUrls
         if (urls.isEmpty() || state.isBatchDownloading) return
 
         if (batchDownloadManager != null) {
+            onBatchDraftChanged(state.batchTextInput)
             batchDownloadManager.startBatch(urls, state.selectedFolder)
             return
         }
@@ -252,18 +271,14 @@ class ImportAudioViewModel(
                     errorMessage = null
                 )
             }
-
             val existingUrls = audioRepository.getExistingOriginalUrls().toMutableSet()
+            existingUrls.toList().forEach { existing -> normalizeSourceUrl(existing)?.let(existingUrls::add) }
             val succeeded = mutableListOf<TrackEntity>()
             val failed = mutableListOf<BatchFailure>()
             var skippedCount = 0
 
             for ((index, url) in urls.withIndex()) {
-                val normalizedUrl = when {
-                    TikTokUrlParser.isTikTokUrl(url) -> TikTokUrlParser.normalize(url)
-                    YouTubeUrlParser.extractVideoId(url) != null -> YouTubeUrlParser.normalize(url)
-                    else -> url.trim()
-                }
+                val normalizedUrl = normalizeSourceUrl(url) ?: url.trim()
 
                 // Skip songs already downloaded in Room (deduplicate by originalUrl)
                 if (url in existingUrls || normalizedUrl in existingUrls) {
@@ -316,24 +331,25 @@ class ImportAudioViewModel(
                     downloadProgress = null
                 )
             }
+            if (failed.isEmpty()) onBatchDraftChanged("")
         }
     }
 
     fun retryFailed() {
         val failedUrls = _uiState.value.batchFailedItems.map { it.url }
         if (failedUrls.isEmpty()) return
-        // Inject the failed URLs as a new batch text so startBatchImport can process them
-        val rawText = failedUrls.joinToString("\n")
-        onBatchTextChanged(rawText)
-        startBatchImport()
+        // Reintenta desde el panel de errores sin alterar la lista original pegada por el usuario.
+        startBatchImport(failedUrls)
     }
 
     fun clearBatch() {
         batchDownloadManager?.clear()
+        onBatchDraftChanged("")
         _uiState.update {
             it.copy(
                 batchTextInput = "",
                 parsedBatchUrls = emptyList(),
+                isRestoredBatchDraft = false,
                 isBatchDownloading = false,
                 batchTotalCount = 0,
                 batchCurrentIndex = 0,
@@ -354,4 +370,12 @@ class ImportAudioViewModel(
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
     }
+
+    private fun normalizeSourceUrl(url: String): String? = runCatching {
+        when {
+            TikTokUrlParser.isTikTokUrl(url) -> TikTokUrlParser.normalize(url)
+            YouTubeUrlParser.extractVideoId(url) != null -> YouTubeUrlParser.normalize(url)
+            else -> url.trim().takeIf { it.isNotBlank() }
+        }
+    }.getOrNull()
 }

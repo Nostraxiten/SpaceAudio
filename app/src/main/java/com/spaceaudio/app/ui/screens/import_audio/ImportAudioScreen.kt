@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -51,9 +52,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.spaceaudio.app.data.local.entity.TrackEntity
+import com.spaceaudio.app.core.source.UrlListParser
 import com.spaceaudio.app.ui.components.GlassmorphicCard
 import com.spaceaudio.app.ui.components.NeonButton
 import com.spaceaudio.app.ui.theme.ElectricEmerald
@@ -79,6 +83,7 @@ import com.spaceaudio.app.ui.theme.NebulaViolet
 import com.spaceaudio.app.ui.theme.NeonCyan
 import com.spaceaudio.app.ui.theme.SpaceCardBorder
 import com.spaceaudio.app.ui.theme.SpaceDarkBg
+import com.spaceaudio.app.ui.theme.SpaceBackgroundBrush
 import com.spaceaudio.app.ui.theme.SpaceSurfaceSubtle
 import com.spaceaudio.app.ui.theme.TextMuted
 import com.spaceaudio.app.ui.theme.TextPrimary
@@ -96,6 +101,8 @@ fun ImportAudioScreen(
     val clipboardManager = LocalClipboardManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
+    var showBatchEditor by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var batchEditorText by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -106,6 +113,8 @@ fun ImportAudioScreen(
             }.getOrNull()
             if (!content.isNullOrBlank()) {
                 viewModel.onBatchTextChanged(content)
+                batchEditorText = content
+                showBatchEditor = true
             }
         }
     }
@@ -113,7 +122,7 @@ fun ImportAudioScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(SpaceDarkBg)
+            .background(SpaceBackgroundBrush)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -133,7 +142,7 @@ fun ImportAudioScreen(
                     )
                 )
                 Text(
-                    text = "YouTube, TikTok (sin marca de agua) o Lista .txt",
+                    text = "YouTube, TikTok y enlaces de audio · individual o en lote",
                     style = MaterialTheme.typography.bodyMedium.copy(color = TextSecondary)
                 )
             }
@@ -196,7 +205,7 @@ fun ImportAudioScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Lista (.txt)",
+                    text = "Varias URLs",
                     color = if (batchSelected) Color.Black else TextSecondary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
@@ -205,6 +214,23 @@ fun ImportAudioScreen(
         }
 
         Spacer(modifier = Modifier.height(18.dp))
+
+        if (uiState.isRestoredBatchDraft && uiState.importMode != ImportMode.BATCH_LIST) {
+            GlassmorphicCard(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Borrador de URLs guardado", color = TextPrimary, fontWeight = FontWeight.Bold)
+                        Text("${uiState.parsedBatchUrls.size} enlaces por importar", color = TextSecondary, fontSize = 12.sp)
+                    }
+                    TextButton(onClick = {
+                        viewModel.setImportMode(ImportMode.BATCH_LIST)
+                        batchEditorText = uiState.batchTextInput
+                        showBatchEditor = true
+                    }) { Text("Recuperar", color = NeonCyan) }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
 
         if (uiState.importMode == ImportMode.BATCH_LIST) {
             // ── Batch ("Lista") Card ──────────────────────────────────────
@@ -232,45 +258,41 @@ fun ImportAudioScreen(
                         }
                     }
 
+                    if (uiState.isRestoredBatchDraft && uiState.parsedBatchUrls.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text("Borrador recuperado: ${uiState.parsedBatchUrls.size} URLs pendientes", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
-
-                    NeonButton(
-                        text = "Cargar archivo .txt o export de TikTok",
-                        onClick = {
-                            filePickerLauncher.launch(arrayOf("text/plain", "application/json", "*/*"))
-                        },
-                        icon = Icons.Default.Description,
-                        enabled = !uiState.isBatchDownloading,
-                        accentColor = NebulaViolet
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    OutlinedTextField(
-                        value = uiState.batchTextInput,
-                        onValueChange = { viewModel.onBatchTextChanged(it) },
-                        placeholder = {
-                            Text(
-                                "Pega una URL por línea (la 1ª se descarga primero):\nhttps://www.tiktok.com/@...\nhttps://youtube.com/watch?v=...",
-                                color = TextMuted,
-                                fontSize = 12.sp
-                            )
-                        },
-                        minLines = 5,
-                        maxLines = 8,
-                        enabled = !uiState.isBatchDownloading,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = SpaceSurfaceSubtle,
-                            unfocusedContainerColor = SpaceSurfaceSubtle,
-                            focusedBorderColor = NeonCyan,
-                            unfocusedBorderColor = SpaceCardBorder,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary,
-                            cursorColor = NeonCyan
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NeonButton(
+                            text = if (uiState.parsedBatchUrls.isEmpty()) "Añadir o pegar URLs" else "Editar URLs (${uiState.parsedBatchUrls.size})",
+                            onClick = {
+                                batchEditorText = uiState.batchTextInput
+                                showBatchEditor = true
+                            },
+                            icon = Icons.Default.ContentPaste,
+                            enabled = !uiState.isBatchDownloading,
+                            accentColor = NeonCyan,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { filePickerLauncher.launch(arrayOf("text/plain", "application/json", "*/*")) },
+                            enabled = !uiState.isBatchDownloading,
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(SpaceSurfaceSubtle)
+                        ) {
+                            Icon(Icons.Default.Description, contentDescription = "Importar un archivo de texto existente", tint = TextSecondary)
+                        }
+                    }
+                    if (uiState.parsedBatchUrls.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            uiState.parsedBatchUrls.take(3).joinToString("\n") + if (uiState.parsedBatchUrls.size > 3) "\n… y ${uiState.parsedBatchUrls.size - 3} más" else "",
+                            color = TextSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
                     if (uiState.parsedBatchUrls.isNotEmpty() && !uiState.isBatchDownloading) {
                         Spacer(modifier = Modifier.height(12.dp))
@@ -415,7 +437,7 @@ fun ImportAudioScreen(
                     }
 
                     // Batch completed summary
-                    if (uiState.batchCompleted) {
+                    if (uiState.batchCompleted || uiState.batchFailedItems.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(16.dp))
                         Box(
                             modifier = Modifier
@@ -428,7 +450,11 @@ fun ImportAudioScreen(
                             Column {
                                 Text(
                                     text = buildString {
-                                        append("Lista completada: ${uiState.batchSucceededTracks.size} nuevas")
+                                        if (uiState.batchCompleted) {
+                                            append("Lista completada: ${uiState.batchSucceededTracks.size} nuevas")
+                                        } else {
+                                            append("${uiState.batchFailedItems.size} canciones pendientes de reintento")
+                                        }
                                         if (uiState.batchSkippedCount > 0) {
                                             append(", ${uiState.batchSkippedCount} saltadas")
                                         }
@@ -1099,5 +1125,53 @@ fun ImportAudioScreen(
         }
 
         Spacer(modifier = Modifier.height(80.dp))
+    }
+
+    if (showBatchEditor) {
+        AlertDialog(
+            onDismissRequest = { showBatchEditor = false },
+            containerColor = SpaceDarkBg,
+            title = { Text("Lista de URLs", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text("Pega o escribe una URL por línea. Admite YouTube, TikTok y enlaces directos de audio.", color = TextSecondary, fontSize = 13.sp)
+                    TextButton(onClick = {
+                        val pasted = clipboardManager.getText()?.text.orEmpty()
+                        if (pasted.isNotBlank()) {
+                            batchEditorText = listOf(batchEditorText.trimEnd(), pasted.trim()).filter { it.isNotBlank() }.joinToString("\n")
+                        }
+                    }) { Text("Pegar desde el portapapeles", color = NeonCyan) }
+                    OutlinedTextField(
+                        value = batchEditorText,
+                        onValueChange = { batchEditorText = it },
+                        placeholder = { Text("https://youtube.com/watch?v=…\nhttps://www.tiktok.com/@…/video/…", color = TextMuted, fontSize = 12.sp) },
+                        minLines = 7,
+                        maxLines = 12,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = SpaceSurfaceSubtle,
+                            unfocusedContainerColor = SpaceSurfaceSubtle,
+                            focusedBorderColor = NeonCyan,
+                            unfocusedBorderColor = SpaceCardBorder,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            cursorColor = NeonCyan
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text("${UrlListParser.parseUrls(batchEditorText).size} enlaces válidos detectados", color = TextSecondary, fontSize = 11.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.onBatchTextChanged(batchEditorText)
+                    showBatchEditor = false
+                }) { Text("Guardar borrador", color = NeonCyan, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatchEditor = false }) { Text("Cancelar", color = TextSecondary) }
+            }
+        )
     }
 }

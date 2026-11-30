@@ -3,6 +3,7 @@ package com.spaceaudio.app.ui.screens.library
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.spaceaudio.app.data.local.entity.TrackEntity
+import com.spaceaudio.app.data.local.entity.PlaylistEntity
 import com.spaceaudio.app.data.repository.AudioRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,7 +33,8 @@ data class LibraryUiState(
     val searchQuery: String = "",
     val selectedFilter: LibraryFilter = LibraryFilter.ALL,
     val sortOrder: LibrarySortOrder = LibrarySortOrder.NEWEST_FIRST,
-    val folderList: List<String> = emptyList()
+    val folderList: List<String> = emptyList(),
+    val selectedPlaylistId: Long? = null
 )
 
 class LibraryViewModel(
@@ -42,9 +44,17 @@ class LibraryViewModel(
     private val _uiState = MutableStateFlow(LibraryUiState())
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
 
+    val folderNames: StateFlow<List<String>> = audioRepository.getAllFolderNames().stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
+    val playlists: StateFlow<List<PlaylistEntity>> = audioRepository.getAllPlaylists().stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
+
     @OptIn(ExperimentalCoroutinesApi::class)
     private val baseTracks = _uiState.flatMapLatest { state ->
         when {
+            state.selectedPlaylistId != null -> audioRepository.getTracksForPlaylist(state.selectedPlaylistId)
             state.searchQuery.isNotBlank() -> audioRepository.searchTracks(state.searchQuery)
             state.selectedFilter == LibraryFilter.DOWNLOADS -> audioRepository.getTracksByFolder("Downloads")
             state.selectedFilter == LibraryFilter.FAVORITES -> audioRepository.getFavoriteTracks()
@@ -66,11 +76,15 @@ class LibraryViewModel(
     )
 
     fun onSearchQueryChanged(query: String) {
-        _uiState.update { it.copy(searchQuery = query) }
+        _uiState.update { it.copy(searchQuery = query, selectedPlaylistId = if (query.isNotBlank()) null else it.selectedPlaylistId) }
+    }
+
+    fun onPlaylistSelected(playlistId: Long?) {
+        _uiState.update { it.copy(selectedPlaylistId = playlistId, searchQuery = "") }
     }
 
     fun onFilterSelected(filter: LibraryFilter) {
-        _uiState.update { it.copy(selectedFilter = filter) }
+        _uiState.update { it.copy(selectedFilter = filter, selectedPlaylistId = null) }
     }
 
     fun onSortOrderSelected(sortOrder: LibrarySortOrder) {
@@ -101,9 +115,28 @@ class LibraryViewModel(
         }
     }
 
+    fun moveTracksToFolder(tracks: List<TrackEntity>, folderName: String) {
+        viewModelScope.launch {
+            tracks.forEach { audioRepository.moveTrackToFolder(it.id, folderName) }
+        }
+    }
+
+    fun createPlaylistWithTracks(name: String, tracks: List<TrackEntity>) {
+        viewModelScope.launch {
+            val cleanName = name.trim()
+            if (cleanName.isBlank() || tracks.isEmpty()) return@launch
+            val playlistId = audioRepository.createPlaylist(cleanName)
+            audioRepository.addTracksToPlaylist(playlistId, tracks)
+        }
+    }
+
     fun updateTrackMetadata(trackId: Long, title: String, artist: String) {
         viewModelScope.launch {
             audioRepository.updateTrackMetadata(trackId, title, artist)
         }
+    }
+
+    fun updateTrackArtwork(trackId: Long, uri: String) {
+        viewModelScope.launch { audioRepository.updateTrackArtwork(trackId, uri) }
     }
 }

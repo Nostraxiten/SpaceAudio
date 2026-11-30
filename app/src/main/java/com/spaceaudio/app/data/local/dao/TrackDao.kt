@@ -92,6 +92,9 @@ interface TrackDao {
     @Query("UPDATE tracks SET title = :title, artist = :artist WHERE id = :trackId")
     suspend fun updateTrackMetadata(trackId: Long, title: String, artist: String)
 
+    @Query("UPDATE tracks SET thumbnailUri = :thumbnailUri WHERE id = :trackId")
+    suspend fun updateTrackArtwork(trackId: Long, thumbnailUri: String)
+
     @Query("SELECT COUNT(*) FROM tracks")
     fun getTrackCount(): Flow<Int>
 }

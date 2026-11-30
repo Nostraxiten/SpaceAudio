@@ -265,7 +265,7 @@ fun TrackItem(
                         leadingIcon = {
                             Icon(imageVector = Icons.Default.Edit, contentDescription = null, tint = NeonCyan)
                         },
-                        text = { Text("Editar título / artista", color = TextPrimary) },
+                        text = { Text("Editar canción / portada", color = TextPrimary) },
                         onClick = {
                             onEditTrack()
                             showMenu = false
