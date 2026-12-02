@@ -11,7 +11,8 @@ data class AudioMetadata(
     val originalUrl: String,
     val sourceProvider: String,
     val mimeType: String = "audio/mpeg",
-    val suggestedFilename: String = sanitizeFilename("$author - $title.mp3")
+    val suggestedFilename: String = sanitizeFilename("$author - $title.mp3"),
+    val album: String? = null
 ) {
     companion object {
         fun sanitizeFilename(name: String): String {

@@ -2,9 +2,17 @@ package com.spaceaudio.app.ui
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +35,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -57,6 +66,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.spaceaudio.app.data.local.entity.TrackEntity
+import com.spaceaudio.app.core.update.UpdateUiState
+import com.spaceaudio.app.ui.screens.settings.SettingsScreen
+import java.io.File
 import com.spaceaudio.app.di.AppContainer
 import com.spaceaudio.app.ui.screens.folders.FoldersScreen
 import com.spaceaudio.app.ui.screens.import_audio.ImportAudioScreen
@@ -84,12 +96,15 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
     object Import : Screen("import", "Importar URL", Icons.Default.Download)
     object Folders : Screen("folders", "Carpetas", Icons.Default.Folder)
     object Profile : Screen("profile", "Perfil", Icons.Default.Person)
+    object Settings : Screen("settings", "Ajustes", Icons.Default.Settings)
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun MainAppScreen(
     appContainer: AppContainer,
-    initialSharedUrl: String? = null
+    initialSharedUrl: String? = null,
+    onInstallUpdate: (File) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -101,6 +116,7 @@ fun MainAppScreen(
 
     val playerController = appContainer.playerController
     val playerState by playerController.playerState.collectAsState()
+    val updateUiState by appContainer.updateManager.state.collectAsState()
 
     var isFullPlayerExpanded by remember { mutableStateOf(false) }
     var trackToMove by remember { mutableStateOf<TrackEntity?>(null) }
@@ -117,7 +133,8 @@ fun MainAppScreen(
             appContainer.audioRepository,
             appContainer.batchDownloadManager,
             initialBatchDraft = restoredBatchDraft,
-            onBatchDraftChanged = { draft -> importDraftPreferences.edit().putString("batch_urls", draft).apply() }
+            onBatchDraftChanged = { draft -> importDraftPreferences.edit().putString("batch_urls", draft).apply() },
+            spotifyImportManager = appContainer.spotifyImportManager
         ).also { vm ->
             if (!initialSharedUrl.isNullOrBlank()) {
                 vm.onUrlChanged(initialSharedUrl)
@@ -133,13 +150,15 @@ fun MainAppScreen(
         Screen.Library,
         Screen.Import,
         Screen.Folders,
-        Screen.Profile
+        Screen.Profile,
+        Screen.Settings
     )
 
     BackHandler(enabled = isFullPlayerExpanded) {
         isFullPlayerExpanded = false
     }
 
+    SharedTransitionLayout {
     Box(modifier = Modifier.fillMaxSize().background(SpaceBackgroundBrush)) {
         Scaffold(
             containerColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -202,7 +221,23 @@ fun MainAppScreen(
             NavHost(
                 navController = navController,
                 startDestination = if (!initialSharedUrl.isNullOrBlank() || restoredBatchDraft.isNotBlank()) Screen.Import.route else Screen.Library.route,
-                modifier = Modifier.padding(innerPadding)
+                modifier = Modifier.padding(innerPadding),
+                enterTransition = {
+                    slideInHorizontally(initialOffsetX = { it / 10 }, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) +
+                        fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                },
+                exitTransition = {
+                    slideOutHorizontally(targetOffsetX = { -it / 10 }, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) +
+                        fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                },
+                popEnterTransition = {
+                    slideInHorizontally(initialOffsetX = { -it / 10 }, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) +
+                        fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                },
+                popExitTransition = {
+                    slideOutHorizontally(targetOffsetX = { it / 10 }, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) +
+                        fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                }
             ) {
                 composable(Screen.Library.route) {
                     LibraryScreen(
@@ -232,6 +267,7 @@ fun MainAppScreen(
                 composable(Screen.Import.route) {
                     ImportAudioScreen(
                         viewModel = importViewModel,
+                        onShowMessage = { message -> scope.launch { snackbarHostState.showSnackbar(message) } },
                         onPlayTrack = { track ->
                             playerController.playTrack(track, listOf(track))
                             isFullPlayerExpanded = true
@@ -280,14 +316,64 @@ fun MainAppScreen(
                         tracks = profileTracks
                     )
                 }
+
+                composable(Screen.Settings.route) {
+                    SettingsScreen(
+                        settingsRepository = appContainer.appSettings,
+                        scope = scope,
+                        onCheckUpdates = { scope.launch { appContainer.updateManager.checkForUpdates(manual = true) } },
+                        onOpenLibraryManagement = {
+                            navController.navigate(Screen.Folders.route) { launchSingleTop = true }
+                        },
+                        onRefreshYouTubeClients = { appContainer.youtubeClientsConfigRepository.refresh() },
+                        tracks = profileTracks
+                    )
+                }
             }
+        }
+
+        when (val updateState = updateUiState) {
+            UpdateUiState.Idle, UpdateUiState.Checking -> Unit
+            UpdateUiState.UpToDate -> AlertDialog(
+                onDismissRequest = { appContainer.updateManager.dismissNotice() },
+                containerColor = SpaceCardBg,
+                title = { Text("SpaceAudio está actualizado", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                confirmButton = { TextButton(onClick = { appContainer.updateManager.dismissNotice() }) { Text("Aceptar", color = TextPrimary) } }
+            )
+            is UpdateUiState.Available -> AlertDialog(
+                onDismissRequest = { appContainer.updateManager.dismissNotice() },
+                containerColor = SpaceCardBg,
+                title = { Text("Actualización ${updateState.release.tagName}", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                text = { Text(updateState.release.changelog.ifBlank { updateState.release.title }, color = TextSecondary) },
+                confirmButton = { TextButton(onClick = { scope.launch { appContainer.updateManager.startDownload(updateState.release) } }) { Text("Descargar e instalar", color = TextPrimary, fontWeight = FontWeight.Bold) } },
+                dismissButton = { TextButton(onClick = { appContainer.updateManager.dismissNotice() }) { Text("Ahora no", color = TextSecondary) } }
+            )
+            is UpdateUiState.Downloading -> AlertDialog(
+                onDismissRequest = { appContainer.updateManager.dismissNotice() }, containerColor = SpaceCardBg,
+                title = { Text("Descargando SpaceAudio", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                text = { Text("La descarga continúa aunque cierres esta pantalla. Android avisará cuando termine.", color = TextSecondary) },
+                confirmButton = {}
+            )
+            is UpdateUiState.InstallReady -> AlertDialog(
+                onDismissRequest = { appContainer.updateManager.dismissNotice() }, containerColor = SpaceCardBg,
+                title = { Text("Actualización lista", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                text = { Text("El APK se descargó. Android te pedirá confirmar la instalación.", color = TextSecondary) },
+                confirmButton = { TextButton(onClick = { onInstallUpdate(updateState.apkFile) }) { Text("Instalar", color = TextPrimary, fontWeight = FontWeight.Bold) } },
+                dismissButton = { TextButton(onClick = { appContainer.updateManager.dismissNotice() }) { Text("Luego", color = TextSecondary) } }
+            )
+            is UpdateUiState.Failed -> AlertDialog(
+                onDismissRequest = { appContainer.updateManager.dismissNotice() }, containerColor = SpaceCardBg,
+                title = { Text("No se pudo completar", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                text = { Text(updateState.message, color = TextSecondary) },
+                confirmButton = { TextButton(onClick = { appContainer.updateManager.dismissNotice() }) { Text("Cerrar", color = TextPrimary) } }
+            )
         }
 
         // Full Screen Player Modal
         AnimatedVisibility(
             visible = isFullPlayerExpanded,
-            enter = slideInVertically(initialOffsetY = { it }),
-            exit = slideOutVertically(targetOffsetY = { it })
+            enter = slideInVertically(initialOffsetY = { it }, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+            exit = slideOutVertically(targetOffsetY = { it }, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
         ) {
             FullPlayerScreen(
                 playerState = playerState,
@@ -347,7 +433,7 @@ fun MainAppScreen(
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Text(
                                         text = folderName,
-                                        color = if (track.folderName == folderName) NeonCyan else TextPrimary,
+                                        color = TextPrimary,
                                         fontWeight = FontWeight.Medium,
                                         fontSize = 14.sp
                                     )
@@ -364,5 +450,6 @@ fun MainAppScreen(
                 }
             )
         }
+    }
     }
 }

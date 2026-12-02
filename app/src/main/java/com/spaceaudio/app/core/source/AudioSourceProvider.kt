@@ -8,6 +8,7 @@ import java.io.File
  * implements this contract without coupling to the rest of the application.
  */
 interface AudioSourceProvider {
+    fun cancelCurrentWork() = Unit
     /**
      * Unique identifier for this provider (e.g. "youtube", "direct_audio").
      */

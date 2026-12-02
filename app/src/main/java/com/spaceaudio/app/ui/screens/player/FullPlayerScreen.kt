@@ -1,5 +1,10 @@
 package com.spaceaudio.app.ui.screens.player
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
@@ -22,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,6 +60,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +82,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.graphicsLayer
 import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -125,14 +133,24 @@ fun FullPlayerScreen(
     var crossfadeSeconds by remember(playerState.crossfadeDurationMs) {
         mutableFloatStateOf(if (playerState.crossfadeDurationMs > 0L) playerState.crossfadeDurationMs / 1000f else 3f)
     }
-    var visualizerPhase by remember { mutableFloatStateOf(0f) }
     val context = LocalContext.current
     var artworkColor by remember { mutableStateOf(AppThemeState.accentColor) }
+    val backgroundArtwork = remember(track.thumbnailUri) {
+        ImageRequest.Builder(context).data(track.thumbnailUri).size(160, 160).crossfade(false).build()
+    }
+    val nextArtworkUri = playerState.queue.getOrNull(
+        if (playerState.currentIndex in playerState.queue.indices && playerState.queue.size > 1) (playerState.currentIndex + 1) % playerState.queue.size else -1
+    )?.thumbnailUri
+    LaunchedEffect(nextArtworkUri) {
+        if (!nextArtworkUri.isNullOrBlank()) {
+            context.imageLoader.enqueue(ImageRequest.Builder(context).data(nextArtworkUri).size(384, 384).build())
+        }
+    }
     LaunchedEffect(track.thumbnailUri) {
         val uri = track.thumbnailUri
         if (!uri.isNullOrBlank()) {
             val result = runCatching {
-                context.imageLoader.execute(ImageRequest.Builder(context).data(uri).allowHardware(false).build()).drawable as? BitmapDrawable
+                context.imageLoader.execute(ImageRequest.Builder(context).data(uri).size(64, 64).allowHardware(false).build()).drawable as? BitmapDrawable
             }.getOrNull()
             result?.bitmap?.let { bitmap ->
                 var red = 0L; var green = 0L; var blue = 0L; var count = 0L
@@ -145,14 +163,6 @@ fun FullPlayerScreen(
             }
         } else artworkColor = AppThemeState.accentColor
     }
-    LaunchedEffect(playerState.isPlaying, AppThemeState.ambientMotionEnabled) {
-        if (playerState.isPlaying && AppThemeState.ambientMotionEnabled) {
-            while (true) {
-                withFrameNanos { visualizerPhase = (it / 1_000_000_000f) }
-            }
-        }
-    }
-
     // Vinyl rotation animation when playing
     val infiniteTransition = rememberInfiniteTransition(label = "vinyl_rotate")
     val rotationAngle by infiniteTransition.animateFloat(
@@ -166,11 +176,10 @@ fun FullPlayerScreen(
     )
 
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
-
     Box(modifier = modifier.fillMaxSize().background(artworkColor.copy(alpha = if (AppThemeState.ambientMotionEnabled) 0.10f else 0.035f))) {
     if (!track.thumbnailUri.isNullOrBlank() && AppThemeState.ambientMotionEnabled) {
         AsyncImage(
-            model = track.thumbnailUri,
+            model = backgroundArtwork,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize().blur(42.dp),
@@ -180,6 +189,7 @@ fun FullPlayerScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .navigationBarsPadding()
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { dragOffsetX = 0f },
@@ -201,7 +211,7 @@ fun FullPlayerScreen(
                 SpaceBackgroundBrush
             )
             .padding(horizontal = 22.dp)
-            .padding(top = 34.dp, bottom = 6.dp),
+            .padding(top = 28.dp, bottom = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Top Bar
@@ -229,7 +239,7 @@ fun FullPlayerScreen(
                 )
                 Text(
                     text = track.folderName.uppercase(),
-                    color = NeonCyan,
+                    color = TextPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -250,7 +260,7 @@ fun FullPlayerScreen(
         // Center Artwork / Vinyl pulsing animation
         Box(
             modifier = Modifier
-                .fillMaxWidth(0.68f)
+                .fillMaxWidth(0.78f)
                 .aspectRatio(1f)
                 .then(if (AppThemeState.coverFrameStyleId == "glow") Modifier.shadow(
                     elevation = 28.dp,
@@ -261,23 +271,29 @@ fun FullPlayerScreen(
                 .clip(CircleShape)
                 .background(SpaceDarkBg)
                 .then(if (AppThemeState.coverFrameStyleId == "none") Modifier else Modifier.border(if (AppThemeState.coverFrameStyleId == "glow") 3.dp else 2.dp, if (AppThemeState.coverFrameStyleId == "cover") AppThemeState.accentColor else NeonCyan.copy(alpha = 0.55f), CircleShape))
-                .rotate(if (playerState.isPlaying) rotationAngle else 0f),
+                .graphicsLayer { rotationZ = if (playerState.isPlaying) rotationAngle else 0f },
             contentAlignment = Alignment.Center
         ) {
-            if (!track.thumbnailUri.isNullOrBlank()) {
-                AsyncImage(
-                    model = track.thumbnailUri,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Default.MusicNote,
-                    contentDescription = null,
-                    tint = NeonCyan,
-                    modifier = Modifier.size(80.dp)
-                )
+            key(track.id) {
+                Crossfade(targetState = track.thumbnailUri, animationSpec = tween(220), label = "track-cover-${track.id}") { thumbnailUri ->
+                    var coverFailed by remember(track.id, thumbnailUri) { mutableStateOf(false) }
+                    if (!thumbnailUri.isNullOrBlank() && !coverFailed) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context).data(thumbnailUri).memoryCacheKey("track-cover-${track.id}-$thumbnailUri").crossfade(false).build(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                            onError = { coverFailed = true }
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.MusicNote,
+                            contentDescription = null,
+                            tint = NeonCyan,
+                            modifier = Modifier.size(80.dp)
+                        )
+                    }
+                }
             }
 
             // Center Vinyl Spindle Hole
@@ -297,64 +313,41 @@ fun FullPlayerScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.Start
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = track.title,
-                    color = TextPrimary,
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-
-                if (track.isNew) {
-                    NewBadge()
+            AnimatedContent(
+                targetState = track,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                label = "track-metadata"
+            ) { visibleTrack ->
+                Column {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = visibleTrack.title,
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold, fontSize = 20.sp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (visibleTrack.isNew) NewBadge()
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = visibleTrack.artist,
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = track.artist,
-                color = TextSecondary,
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        if (AppThemeState.visualizerMode != "off") {
-            Canvas(Modifier.fillMaxWidth().height(20.dp)) {
-                val color = AppThemeState.accentColor
-                val count = 34
-                when (AppThemeState.visualizerMode) {
-                    "wave" -> {
-                        val path = Path()
-                        for (i in 0..count) {
-                            val x = size.width * i / count
-                            val y = size.height / 2 + kotlin.math.sin(i * 0.44f + visualizerPhase * 3) * size.height * 0.38f
-                            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                        }
-                        drawPath(path, color.copy(alpha = 0.8f), style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
-                    }
-                    "ring" -> drawCircle(color.copy(alpha = 0.65f), radius = 7.dp.toPx() + if (playerState.isPlaying) kotlin.math.abs(kotlin.math.sin(visualizerPhase * 2)) * 4.dp.toPx() else 0f, style = Stroke(width = 2.dp.toPx()))
-                    else -> for (i in 0 until count) {
-                        val x = size.width * (i + 0.5f) / count
-                        val wave = kotlin.math.abs(kotlin.math.sin(i * 0.71f + visualizerPhase * 3))
-                        val height = if (playerState.isPlaying) (0.2f + wave * 0.8f) * size.height else 4.dp.toPx()
-                        drawLine(color.copy(alpha = 0.45f + wave * 0.5f), androidx.compose.ui.geometry.Offset(x, (size.height - height) / 2), androidx.compose.ui.geometry.Offset(x, (size.height + height) / 2), 2.dp.toPx(), StrokeCap.Round)
-                    }
-                }
-            }
-        }
+        PlayerVisualizer(AppThemeState.visualizerMode, playerState.isPlaying, AppThemeState.accentColor)
 
         // Progress Slider
         val currentPos = if (isDraggingSlider) (dragPosition * playerState.durationMs).toLong() else playerState.currentPositionMs
@@ -407,8 +400,6 @@ fun FullPlayerScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
         // Main Controls Row (Shuffle, Prev, Play/Pause, Next, Repeat)
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -420,8 +411,8 @@ fun FullPlayerScreen(
                 Icon(
                     imageVector = Icons.Default.Shuffle,
                     contentDescription = "Shuffle",
-                    tint = if (playerState.isShuffleEnabled) NeonCyan else TextMuted,
-                    modifier = Modifier.size(24.dp)
+                tint = if (playerState.isShuffleEnabled) NeonCyan else TextMuted,
+                modifier = Modifier.size(30.dp)
                 )
             }
 
@@ -434,14 +425,14 @@ fun FullPlayerScreen(
                     imageVector = Icons.Default.SkipPrevious,
                     contentDescription = "Previous",
                     tint = if (playerState.hasPrevious) TextPrimary else TextMuted,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(44.dp)
                 )
             }
 
             // Play / Pause Neon Button
             Box(
                 modifier = Modifier
-                    .size(58.dp)
+                    .size(72.dp)
                     .shadow(16.dp, CircleShape, spotColor = NeonCyan)
                     .clip(CircleShape)
                     .background(
@@ -456,7 +447,7 @@ fun FullPlayerScreen(
                     imageVector = if (playerState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                     contentDescription = if (playerState.isPlaying) "Pause" else "Play",
                     tint = SpaceBlack,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(40.dp)
                 )
             }
 
@@ -469,7 +460,7 @@ fun FullPlayerScreen(
                     imageVector = Icons.Default.SkipNext,
                     contentDescription = "Next",
                     tint = if (playerState.hasNext) TextPrimary else TextMuted,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(44.dp)
                 )
             }
 
@@ -483,12 +474,12 @@ fun FullPlayerScreen(
                     },
                     contentDescription = "Repeat",
                     tint = if (playerState.repeatMode != RepeatMode.OFF) NeonCyan else TextMuted,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(30.dp)
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         // Secondary Row (Speed, timer, crossfade)
         Row(
@@ -510,20 +501,20 @@ fun FullPlayerScreen(
                         }
                         onSpeedChange(nextSpeed)
                     }
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .padding(horizontal = 14.dp, vertical = 9.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Default.Speed,
                         contentDescription = null,
                         tint = NeonCyan,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "${playerState.playbackSpeed}x",
                         color = TextPrimary,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -531,23 +522,23 @@ fun FullPlayerScreen(
             Spacer(Modifier.width(8.dp))
             Box(
                 modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(SpaceSurfaceSubtle)
-                    .clickable { showSleepTimerDialog = true }.padding(horizontal = 12.dp, vertical = 7.dp)
+                    .clickable { showSleepTimerDialog = true }.padding(horizontal = 12.dp, vertical = 9.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Timer, contentDescription = null, tint = if (playerState.sleepTimerMinutes != null || playerState.stopAfterCurrentTrack) NeonCyan else TextSecondary, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Timer, contentDescription = null, tint = if (playerState.sleepTimerMinutes != null || playerState.stopAfterCurrentTrack) NeonCyan else TextSecondary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("Temporizador", color = TextPrimary, fontSize = 11.sp)
+                    Text("Temporizador", color = TextPrimary, fontSize = 13.sp)
                 }
             }
             Spacer(Modifier.width(8.dp))
             Box(
                 modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(SpaceSurfaceSubtle)
-                    .clickable { showCrossfadeDialog = true }.padding(horizontal = 12.dp, vertical = 7.dp)
+                    .clickable { showCrossfadeDialog = true }.padding(horizontal = 12.dp, vertical = 9.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.GraphicEq, contentDescription = null, tint = if (playerState.crossfadeDurationMs > 0) NeonCyan else TextSecondary, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.GraphicEq, contentDescription = null, tint = if (playerState.crossfadeDurationMs > 0) NeonCyan else TextSecondary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("Fundido", color = TextPrimary, fontSize = 11.sp)
+                    Text("Fundido", color = TextPrimary, fontSize = 13.sp)
                 }
             }
         }
@@ -576,15 +567,15 @@ fun FullPlayerScreen(
                 Column {
                     listOf(15, 30, 45, 60).forEach { minutes ->
                         TextButton(onClick = { onStopAfterTrack(false); onSleepTimer(minutes); showSleepTimerDialog = false }) {
-                            Text("Parar en $minutes minutos", color = NeonCyan)
+                            Text("Parar en $minutes minutos", color = TextPrimary)
                         }
                     }
                     TextButton(onClick = { onSleepTimer(null); onStopAfterTrack(true); showSleepTimerDialog = false }) {
-                        Text("Al terminar esta canción", color = NeonCyan)
+                        Text("Al terminar esta canción", color = TextPrimary)
                     }
                     if (playerState.sleepTimerMinutes != null || playerState.stopAfterCurrentTrack) {
                         TextButton(onClick = { onSleepTimer(null); onStopAfterTrack(false); showSleepTimerDialog = false }) {
-                            Text("Cancelar temporizador", color = LaserPink)
+                            Text("Cancelar temporizador", color = TextPrimary)
                         }
                     }
                 }
@@ -608,11 +599,52 @@ fun FullPlayerScreen(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = { onCrossfadeChange(0L); showCrossfadeDialog = false }) { Text("Desactivar", color = TextSecondary) }
-                        TextButton(onClick = { onCrossfadeChange(crossfadeSeconds.roundToInt() * 1000L); showCrossfadeDialog = false }) { Text("Aplicar", color = NeonCyan, fontWeight = FontWeight.Bold) }
+                        TextButton(onClick = { onCrossfadeChange(crossfadeSeconds.roundToInt() * 1000L); showCrossfadeDialog = false }) { Text("Aplicar", color = TextPrimary, fontWeight = FontWeight.Bold) }
                     }
                 }
             },
             confirmButton = {}
         )
+    }
+}
+
+@Composable
+private fun PlayerVisualizer(mode: String, isPlaying: Boolean, color: Color) {
+    if (mode == "off") return
+    var phase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isPlaying, mode) {
+        if (isPlaying) {
+            while (true) withFrameNanos { phase = it / 1_000_000_000f }
+        } else phase = 0f
+    }
+    Canvas(Modifier.fillMaxWidth().height(20.dp)) {
+        val count = 34
+        when (mode) {
+            "wave" -> {
+                val path = Path()
+                for (i in 0..count) {
+                    val x = size.width * i / count
+                    val y = size.height / 2 + kotlin.math.sin(i * 0.44f + phase * 3) * size.height * 0.38f
+                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                drawPath(path, color.copy(alpha = 0.8f), style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
+            }
+            "ring" -> drawCircle(
+                color.copy(alpha = 0.65f),
+                radius = 7.dp.toPx() + if (isPlaying) kotlin.math.abs(kotlin.math.sin(phase * 2)) * 4.dp.toPx() else 0f,
+                style = Stroke(width = 2.dp.toPx())
+            )
+            else -> for (i in 0 until count) {
+                val x = size.width * (i + 0.5f) / count
+                val wave = kotlin.math.abs(kotlin.math.sin(i * 0.71f + phase * 3))
+                val barHeight = if (isPlaying) (0.2f + wave * 0.8f) * size.height else 4.dp.toPx()
+                drawLine(
+                    color.copy(alpha = 0.45f + wave * 0.5f),
+                    androidx.compose.ui.geometry.Offset(x, (size.height - barHeight) / 2),
+                    androidx.compose.ui.geometry.Offset(x, (size.height + barHeight) / 2),
+                    2.dp.toPx(), StrokeCap.Round
+                )
+            }
+        }
     }
 }

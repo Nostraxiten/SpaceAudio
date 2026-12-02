@@ -16,6 +16,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.ReturnCode
 
 class AudioRepositoryImpl(
     private val audioSourceManager: AudioSourceManager,
@@ -25,6 +27,8 @@ class AudioRepositoryImpl(
     private val playlistDao: PlaylistDao
 ) : AudioRepository {
 
+    override fun cancelCurrentImport() = audioSourceManager.cancelCurrentWork()
+
     override suspend fun analyzeUrl(url: String): Result<AudioMetadata> {
         return audioSourceManager.analyzeUrl(url)
     }
@@ -33,6 +37,7 @@ class AudioRepositoryImpl(
         url: String,
         customTitle: String?,
         targetFolder: String,
+        metadataOverride: AudioMetadata?,
         onProgress: (DownloadProgress) -> Unit
     ): Result<TrackEntity> = withContext(Dispatchers.IO) {
         val targetDir = if (targetFolder == "Downloads") {
@@ -48,9 +53,19 @@ class AudioRepositoryImpl(
             onProgress = onProgress
         )
 
-        val audioResult = result.getOrElse {
+        val downloadedAudio = result.getOrElse {
             return@withContext Result.failure(it)
         }
+
+        val audioResult = if (metadataOverride != null) {
+            if (!rewriteId3Tags(downloadedAudio.file, metadataOverride)) {
+                return@withContext Result.failure(IllegalStateException("No se pudieron guardar los metadatos de Spotify en el MP3."))
+            }
+            downloadedAudio.copy(
+                durationMs = metadataOverride.durationMs.takeIf { it > 0L } ?: downloadedAudio.durationMs,
+                metadata = metadataOverride
+            )
+        } else downloadedAudio
 
         onProgress(
             DownloadProgress(
@@ -69,7 +84,7 @@ class AudioRepositoryImpl(
         val trackEntity = TrackEntity(
             title = audioResult.metadata.title,
             artist = if (audioResult.metadata.author.isNotBlank()) audioResult.metadata.author else (mediaInfo.artist ?: "Unknown Artist"),
-            album = mediaInfo.album ?: "SpaceAudio",
+            album = audioResult.metadata.album ?: mediaInfo.album ?: "SpaceAudio",
             durationMs = finalDuration,
             filePath = audioResult.file.absolutePath,
             fileSize = audioResult.file.length(),
@@ -105,6 +120,43 @@ class AudioRepositoryImpl(
         )
 
         Result.success(trackEntity.copy(id = insertedId))
+    }
+
+    private fun rewriteId3Tags(file: File, metadata: AudioMetadata): Boolean {
+        val replacement = File(file.parentFile, file.nameWithoutExtension + ".retagging.mp3")
+        replacement.delete()
+        fun quoted(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+        val command = buildString {
+            append("-y -i ").append(quoted(file.absolutePath)).append(" -map 0:a:0 -codec:a copy -id3v2_version 3 ")
+            append("-metadata title=").append(quoted(metadata.title)).append(' ')
+            append("-metadata artist=").append(quoted(metadata.author)).append(' ')
+            append("-metadata album=").append(quoted(metadata.album.orEmpty())).append(' ')
+            append(quoted(replacement.absolutePath))
+        }
+        return try {
+            val session = FFmpegKit.execute(command)
+            if (!ReturnCode.isSuccess(session.returnCode) || !replacement.isFile || replacement.length() == 0L) {
+                replacement.delete()
+                false
+            } else {
+                val backup = File(file.parentFile, file.name + ".original")
+                backup.delete()
+                if (!file.renameTo(backup)) {
+                    replacement.delete()
+                    false
+                } else if (replacement.renameTo(file)) {
+                    backup.delete()
+                    true
+                } else {
+                    backup.renameTo(file)
+                    replacement.delete()
+                    false
+                }
+            }
+        } catch (_: Exception) {
+            replacement.delete()
+            false
+        }
     }
 
     override suspend fun importLocalFile(file: File, folderName: String): Result<TrackEntity> = withContext(Dispatchers.IO) {

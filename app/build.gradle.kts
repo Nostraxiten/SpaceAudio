@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,6 +7,14 @@ plugins {
     alias(libs.plugins.compose.compiler)
     id("com.chaquo.python")
 }
+
+val localProperties = Properties().apply {
+    val propertiesFile = rootProject.file("local.properties")
+    if (propertiesFile.isFile) propertiesFile.inputStream().use { load(it) }
+}
+fun buildConfigString(value: String): String = "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+val spotifyClientId = localProperties.getProperty("spotifyClientId") ?: System.getenv("SPOTIFY_CLIENT_ID").orEmpty()
+val spotifyClientSecret = localProperties.getProperty("spotifyClientSecret") ?: System.getenv("SPOTIFY_CLIENT_SECRET").orEmpty()
 
 android {
     namespace = "com.spaceaudio.app"
@@ -16,6 +26,9 @@ android {
         targetSdk = 35
         versionCode = 2
         versionName = "1.2.0"
+
+        buildConfigField("String", "SPOTIFY_CLIENT_ID", buildConfigString(spotifyClientId))
+        buildConfigField("String", "SPOTIFY_CLIENT_SECRET", buildConfigString(spotifyClientSecret))
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -52,6 +65,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         resources {
@@ -76,6 +90,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation.compose)
+    implementation(libs.androidx.datastore.preferences)
 
     // Compose BOM
     implementation(platform(libs.androidx.compose.bom))

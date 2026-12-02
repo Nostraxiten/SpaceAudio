@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import java.io.File
 
 interface AudioRepository {
+    fun cancelCurrentImport() = Unit
 
     /**
      * Analyzes any supported URL (YouTube, Direct Audio, etc.) and returns preview metadata.
@@ -23,6 +24,7 @@ interface AudioRepository {
         url: String,
         customTitle: String? = null,
         targetFolder: String = "Downloads",
+        metadataOverride: AudioMetadata? = null,
         onProgress: (DownloadProgress) -> Unit = {}
     ): Result<TrackEntity>
 

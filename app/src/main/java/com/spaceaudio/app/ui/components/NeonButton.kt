@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.spaceaudio.app.ui.theme.NeonCyan
 import com.spaceaudio.app.ui.theme.SpaceBlack
+import com.spaceaudio.app.ui.theme.textColorOn
 
 @Composable
 fun NeonButton(
@@ -77,7 +78,7 @@ fun NeonButton(
     ) {
         if (isLoading) {
             CircularProgressIndicator(
-                color = SpaceBlack,
+                color = textColorOn(accentColor),
                 strokeWidth = 3.dp,
                 modifier = Modifier.padding(12.dp)
             )
@@ -87,13 +88,13 @@ fun NeonButton(
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = SpaceBlack
+                        tint = textColorOn(accentColor)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                 }
                 Text(
                     text = text,
-                    color = SpaceBlack,
+                    color = textColorOn(accentColor),
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
                     letterSpacing = 0.3.sp

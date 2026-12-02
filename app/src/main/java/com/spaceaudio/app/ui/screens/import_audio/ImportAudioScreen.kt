@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
@@ -54,6 +55,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -88,6 +90,7 @@ import com.spaceaudio.app.ui.theme.SpaceSurfaceSubtle
 import com.spaceaudio.app.ui.theme.TextMuted
 import com.spaceaudio.app.ui.theme.TextPrimary
 import com.spaceaudio.app.ui.theme.TextSecondary
+import com.spaceaudio.app.ui.theme.textColorOn
 
 @Composable
 fun ImportAudioScreen(
@@ -95,12 +98,19 @@ fun ImportAudioScreen(
     onPlayTrack: (TrackEntity) -> Unit,
     onNavigateToLibrary: () -> Unit = {},
     onPlayBatch: (List<TrackEntity>) -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val clipboardManager = LocalClipboardManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
+    LaunchedEffect(uiState.noticeMessage) {
+        uiState.noticeMessage?.let { message ->
+            onShowMessage(message)
+            viewModel.clearNotice()
+        }
+    }
     var showBatchEditor by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var batchEditorText by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
 
@@ -156,7 +166,7 @@ fun ImportAudioScreen(
             ) {
                 Text(
                     text = "YT • TT",
-                    color = NeonCyan,
+                    color = TextPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 0.5.sp
@@ -189,7 +199,7 @@ fun ImportAudioScreen(
             ) {
                 Text(
                     text = "URL Individual",
-                    color = if (singleSelected) Color.Black else TextSecondary,
+                    color = if (singleSelected) textColorOn(NeonCyan) else TextSecondary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -206,7 +216,7 @@ fun ImportAudioScreen(
             ) {
                 Text(
                     text = "Varias URLs",
-                    color = if (batchSelected) Color.Black else TextSecondary,
+                    color = if (batchSelected) textColorOn(NeonCyan) else TextSecondary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -226,7 +236,7 @@ fun ImportAudioScreen(
                         viewModel.setImportMode(ImportMode.BATCH_LIST)
                         batchEditorText = uiState.batchTextInput
                         showBatchEditor = true
-                    }) { Text("Recuperar", color = NeonCyan) }
+                    }) { Text("Recuperar", color = TextPrimary) }
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -251,7 +261,7 @@ fun ImportAudioScreen(
                         if (uiState.parsedBatchUrls.isNotEmpty()) {
                             Text(
                                 text = "${uiState.parsedBatchUrls.size} URLs",
-                                color = NeonCyan,
+                                color = TextPrimary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -260,7 +270,7 @@ fun ImportAudioScreen(
 
                     if (uiState.isRestoredBatchDraft && uiState.parsedBatchUrls.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
-                        Text("Borrador recuperado: ${uiState.parsedBatchUrls.size} URLs pendientes", color = NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Borrador recuperado: ${uiState.parsedBatchUrls.size} URLs pendientes", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -343,7 +353,7 @@ fun ImportAudioScreen(
                             )
                             Text(
                                 text = "${(progressRatio * 100).toInt()}%",
-                                color = NeonCyan,
+                                color = TextPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -386,7 +396,7 @@ fun ImportAudioScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "✓ ${uiState.batchSucceededTracks.size} canciones listas",
-                                            color = NeonCyan,
+                                            color = TextPrimary,
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -530,7 +540,7 @@ fun ImportAudioScreen(
                                                     )
                                                     Text(
                                                         text = failure.reason,
-                                                        color = LaserPink.copy(alpha = 0.8f),
+                                                        color = TextPrimary,
                                                         fontSize = 10.sp,
                                                         maxLines = 2,
                                                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
@@ -582,7 +592,7 @@ fun ImportAudioScreen(
                         ) {
                             Text(
                                 text = "✓ ${uiState.detectedProvider}",
-                                color = badgeColor,
+                                color = TextPrimary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -597,7 +607,7 @@ fun ImportAudioScreen(
                     onValueChange = { viewModel.onUrlChanged(it) },
                     placeholder = {
                         Text(
-                            "https://youtube.com/watch?v=  or  youtu.be/...",
+                            "YouTube, Spotify o URL directa…",
                             color = TextMuted,
                             fontSize = 13.sp,
                             maxLines = 1,
@@ -698,9 +708,13 @@ fun ImportAudioScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
                                 text = "Fetching track info...",
-                                color = NeonCyan,
+                                color = TextPrimary,
                                 fontSize = 13.sp
                             )
+                            TextButton(onClick = { viewModel.cancelCurrentWork() }) {
+                                Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text("Parar búsqueda")
+                            }
                         }
                     }
                 }
@@ -733,15 +747,15 @@ fun ImportAudioScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Download failed",
-                                color = LaserPink,
+                                text = if (uiState.detectedProvider == "Spotify") "Spotify import unavailable" else "Download failed",
+                                color = TextPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = errorMsg,
-                                color = LaserPink.copy(alpha = 0.85f),
+                                color = TextPrimary,
                                 fontSize = 12.sp,
                                 lineHeight = 16.sp
                             )
@@ -783,8 +797,8 @@ fun ImportAudioScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "TRACK PREVIEW",
-                                    color = NeonCyan,
+                                    text = if (uiState.detectedProvider == "Spotify") "SPOTIFY TRACK PREVIEW" else "TRACK PREVIEW",
+                                    color = TextPrimary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = 1.sp
@@ -844,7 +858,7 @@ fun ImportAudioScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = meta.author,
-                                        color = NeonCyan,
+                                        color = TextPrimary,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,
@@ -869,6 +883,47 @@ fun ImportAudioScreen(
                                             color = TextMuted,
                                             fontSize = 12.sp
                                         )
+                                    }
+                                }
+                            }
+
+                            uiState.spotifyResolution?.let { match ->
+                                Spacer(Modifier.height(10.dp))
+                                val spotifyDuration = match.metadata.durationMs?.let { duration ->
+                                    "%d:%02d".format(duration / 60_000L, (duration % 60_000L) / 1_000L)
+                                } ?: "no disponible"
+                                Text(
+                                    "Elige la versión de YouTube · Spotify dura $spotifyDuration",
+                                    color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.height(7.dp))
+                                match.youtubeCandidates.forEachIndexed { index, candidate ->
+                                    val selected = (uiState.selectedYouTubeUrl ?: match.youtubeCandidate.url) == candidate.url
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (selected) NebulaViolet.copy(alpha = 0.18f) else SpaceSurfaceSubtle)
+                                            .border(1.dp, if (selected) NebulaViolet else SpaceCardBorder, RoundedCornerShape(10.dp))
+                                            .clickable { viewModel.onYouTubeCandidateSelected(candidate.url) }
+                                            .padding(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        AsyncImage(
+                                            model = candidate.thumbnailUrl,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(7.dp))
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text("${index + 1}. ${candidate.title}", color = TextPrimary, fontSize = 12.sp,
+                                                maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                                            val channel = candidate.uploader.ifBlank { candidate.artist }.ifBlank { "Canal desconocido" }
+                                            val duration = candidate.durationMs?.let { "%d:%02d".format(it / 60_000L, (it % 60_000L) / 1000L) } ?: "duración no disponible"
+                                            Text("$channel · $duration", color = TextSecondary, fontSize = 10.sp,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        if (selected) Icon(Icons.Default.CheckCircle, contentDescription = "Seleccionada", tint = NebulaViolet)
                                     }
                                 }
                             }
@@ -1000,7 +1055,7 @@ fun ImportAudioScreen(
                                 val pctInt = (prog.progressPercent * 100).toInt()
                                 Text(
                                     text = "$pctInt%",
-                                    color = NeonCyan,
+                                    color = TextPrimary,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -1031,6 +1086,10 @@ fun ImportAudioScreen(
                                     color = TextMuted,
                                     fontSize = 11.sp
                                 )
+                            }
+                            TextButton(onClick = { viewModel.cancelCurrentWork() }, modifier = Modifier.align(Alignment.End)) {
+                                Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text("Cancelar descarga")
                             }
                         }
                     }
@@ -1091,7 +1150,7 @@ fun ImportAudioScreen(
                             ) {
                                 Text(
                                     text = "NEW",
-                                    color = ElectricEmerald,
+                                    color = TextPrimary,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     letterSpacing = 1.sp
@@ -1140,7 +1199,7 @@ fun ImportAudioScreen(
                         if (pasted.isNotBlank()) {
                             batchEditorText = listOf(batchEditorText.trimEnd(), pasted.trim()).filter { it.isNotBlank() }.joinToString("\n")
                         }
-                    }) { Text("Pegar desde el portapapeles", color = NeonCyan) }
+                    }) { Text("Pegar desde el portapapeles", color = TextPrimary) }
                     OutlinedTextField(
                         value = batchEditorText,
                         onValueChange = { batchEditorText = it },
@@ -1167,7 +1226,7 @@ fun ImportAudioScreen(
                 TextButton(onClick = {
                     viewModel.onBatchTextChanged(batchEditorText)
                     showBatchEditor = false
-                }) { Text("Guardar borrador", color = NeonCyan, fontWeight = FontWeight.Bold) }
+                }) { Text("Guardar borrador", color = TextPrimary, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { showBatchEditor = false }) { Text("Cancelar", color = TextSecondary) }

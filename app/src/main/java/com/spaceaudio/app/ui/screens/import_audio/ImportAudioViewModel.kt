@@ -6,6 +6,8 @@ import com.spaceaudio.app.core.source.AudioMetadata
 import com.spaceaudio.app.core.source.BatchDownloadManager
 import com.spaceaudio.app.core.source.DownloadProgress
 import com.spaceaudio.app.core.source.DownloadStage
+import com.spaceaudio.app.core.source.spotify.SpotifyImportManager
+import com.spaceaudio.app.core.source.spotify.SpotifyImportResolution
 import com.spaceaudio.app.core.source.UrlListParser
 import com.spaceaudio.app.core.source.tiktok.TikTokUrlParser
 import com.spaceaudio.app.core.source.youtube.YouTubeUrlParser
@@ -16,6 +18,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 
 enum class ImportMode {
     SINGLE_URL,
@@ -36,6 +41,9 @@ data class ImportUiState(
     val previewMetadata: AudioMetadata? = null,
     val customTitle: String = "",
     val customArtist: String = "",
+    val spotifyResolution: SpotifyImportResolution? = null,
+    val selectedYouTubeUrl: String? = null,
+    val noticeMessage: String? = null,
     val selectedFolder: String = "Downloads",
     val downloadProgress: DownloadProgress? = null,
     val isDownloading: Boolean = false,
@@ -59,8 +67,11 @@ class ImportAudioViewModel(
     private val audioRepository: AudioRepository,
     private val batchDownloadManager: BatchDownloadManager? = null,
     initialBatchDraft: String = "",
-    private val onBatchDraftChanged: (String) -> Unit = {}
+    private val onBatchDraftChanged: (String) -> Unit = {},
+    private val spotifyImportManager: SpotifyImportManager? = null
 ) : ViewModel() {
+    private var analysisJob: Job? = null
+    private var downloadJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         ImportUiState(
@@ -105,6 +116,7 @@ class ImportAudioViewModel(
 
     fun onUrlChanged(newUrl: String) {
         val trimmed = newUrl.trim()
+        val isSpotify = com.spaceaudio.app.core.source.spotify.SpotifyMetadataProvider.extractSpotifyTrackId(trimmed) != null
         val isYouTube = YouTubeUrlParser.extractVideoId(trimmed) != null
         val isTikTok = !isYouTube && TikTokUrlParser.isTikTokUrl(trimmed)
         val isDirect = !isYouTube && !isTikTok && (
@@ -116,6 +128,7 @@ class ImportAudioViewModel(
         val isHttp = trimmed.startsWith("http://") || trimmed.startsWith("https://")
 
         val providerName = when {
+            isSpotify -> "Spotify"
             isYouTube -> "YouTube"
             isTikTok  -> "TikTok"
             isDirect  -> "Direct Audio"
@@ -130,12 +143,15 @@ class ImportAudioViewModel(
                 detectedProvider = providerName,
                 errorMessage = null,
                 previewMetadata = null,
+                spotifyResolution = null,
+                selectedYouTubeUrl = null,
+                noticeMessage = null,
                 importedTrack = null
             )
         }
 
         // Auto-analyze when a valid YouTube or TikTok link is pasted
-        if ((isYouTube || isTikTok) && trimmed.isNotBlank()) {
+        if ((isYouTube || isTikTok || isSpotify) && trimmed.isNotBlank()) {
             analyzeUrl()
         }
     }
@@ -144,8 +160,46 @@ class ImportAudioViewModel(
         val url = _uiState.value.urlInput.trim()
         if (url.isBlank()) return
 
-        viewModelScope.launch {
+        analysisJob?.cancel()
+        analysisJob = viewModelScope.launch {
             _uiState.update { it.copy(isAnalyzing = true, errorMessage = null, previewMetadata = null) }
+            if (_uiState.value.detectedProvider == "Spotify") {
+                val manager = spotifyImportManager
+                if (manager == null) {
+                    _uiState.update { it.copy(isAnalyzing = false, errorMessage = "La importación de Spotify no está disponible.") }
+                    return@launch
+                }
+                val resolved = manager.resolve(url)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                resolved.onSuccess { result ->
+                    val metadata = AudioMetadata(
+                        title = result.metadata.title,
+                        author = result.metadata.artist,
+                        // Keep the source duration unknown when Spotify/song.link did not provide it;
+                        // the YouTube candidate duration is shown separately in the match preview.
+                        durationMs = result.metadata.durationMs ?: 0L,
+                        thumbnailUrl = result.metadata.coverUrl,
+                        originalUrl = result.spotifyUrl,
+                        sourceProvider = "spotify",
+                        album = result.metadata.album
+                    )
+                    _uiState.update {
+                        it.copy(isAnalyzing = false, previewMetadata = metadata, customTitle = metadata.title,
+                            customArtist = metadata.author, spotifyResolution = result, errorMessage = null,
+                            selectedYouTubeUrl = result.youtubeCandidate.url,
+                            noticeMessage = buildString {
+                                if (result.metadataSource == "song.link") append("Spotify no respondió; se usaron metadatos de song.link. ")
+                                if (result.metadataSource == "YouTube metadata fallback") append("Spotify y song.link no respondieron; se buscaron título y artista en YouTube. ")
+                                append("Coincidencia de YouTube: ").append(result.youtubeCandidate.title)
+                                if (result.confidence < 0.42) append(" (revisa el resultado: coincidencia aproximada)")
+                            })
+                    }
+                }.onFailure { error ->
+                    val message = error.message ?: "No se pudo resolver el enlace de Spotify."
+                    _uiState.update { it.copy(isAnalyzing = false, errorMessage = message, noticeMessage = message) }
+                }
+                return@launch
+            }
             val result = audioRepository.analyzeUrl(url)
             result.onSuccess { metadata ->
                 _uiState.update {
@@ -186,8 +240,30 @@ class ImportAudioViewModel(
         if (url.isBlank()) return
 
         val effectiveTitle = state.customTitle.takeIf { it.isNotBlank() }
+        val spotifyResolution = if (state.detectedProvider == "Spotify") state.spotifyResolution else null
+        if (state.detectedProvider == "Spotify" && spotifyResolution == null) {
+            _uiState.update { it.copy(errorMessage = "Analiza primero la URL de Spotify para encontrar el audio en YouTube.") }
+            return
+        }
+        val selectedUrl = spotifyResolution?.let { result ->
+            state.selectedYouTubeUrl?.let { chosen -> result.youtubeCandidates.firstOrNull { it.url == chosen }?.url }
+                ?: result.youtubeCandidate.url
+        } ?: url
+        val selectedCandidate = spotifyResolution?.youtubeCandidates?.firstOrNull { it.url == selectedUrl }
+        val metadataOverride = spotifyResolution?.let { result ->
+            AudioMetadata(
+                title = state.customTitle.ifBlank { result.metadata.title },
+                author = state.customArtist.ifBlank { result.metadata.artist },
+                durationMs = result.metadata.durationMs ?: selectedCandidate?.durationMs ?: 0L,
+                thumbnailUrl = selectedCandidate?.thumbnailUrl ?: result.metadata.coverUrl,
+                originalUrl = result.spotifyUrl,
+                sourceProvider = "spotify",
+                album = result.metadata.album
+            )
+        }
 
-        viewModelScope.launch {
+        downloadJob?.cancel()
+        downloadJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isDownloading = true,
@@ -199,16 +275,21 @@ class ImportAudioViewModel(
                 )
             }
 
-            val result = audioRepository.importAudio(
-                url = url,
-                customTitle = effectiveTitle,
-                targetFolder = state.selectedFolder,
-                onProgress = { progress ->
-                    _uiState.update { it.copy(downloadProgress = progress) }
-                }
-            )
+            val completedResult = try {
+                audioRepository.importAudio(
+                    url = selectedUrl,
+                    customTitle = effectiveTitle,
+                    targetFolder = state.selectedFolder,
+                    metadataOverride = metadataOverride,
+                    onProgress = { progress ->
+                        _uiState.update { it.copy(downloadProgress = progress) }
+                    }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            }
 
-            result.onSuccess { track ->
+            completedResult.onSuccess { track ->
                 _uiState.update {
                     it.copy(
                         isDownloading = false,
@@ -223,12 +304,36 @@ class ImportAudioViewModel(
                     it.copy(
                         isDownloading = false,
                         downloadProgress = null,
-                        errorMessage = error.message ?: "Error al importar el audio. Inténtalo de nuevo."
+                        errorMessage = buildString {
+                            append(error.message ?: "Error al importar el audio. Inténtalo de nuevo.")
+                        }
                     )
                 }
             }
         }
     }
+
+    fun onYouTubeCandidateSelected(url: String) {
+        _uiState.update { it.copy(selectedYouTubeUrl = url) }
+    }
+
+    fun cancelCurrentWork() {
+        val state = _uiState.value
+        when {
+            state.isDownloading -> {
+                audioRepository.cancelCurrentImport()
+                downloadJob?.cancel(CancellationException("Descarga cancelada"))
+                _uiState.update { it.copy(isDownloading = false, downloadProgress = null, errorMessage = null, noticeMessage = "Descarga cancelada") }
+            }
+            state.isAnalyzing -> {
+                spotifyImportManager?.cancelCurrent()
+                analysisJob?.cancel(CancellationException("Búsqueda cancelada"))
+                _uiState.update { it.copy(isAnalyzing = false, errorMessage = null, noticeMessage = "Búsqueda cancelada") }
+            }
+        }
+    }
+
+    fun clearNotice() { _uiState.update { it.copy(noticeMessage = null) } }
 
     // ── Batch ("Lista") import ────────────────────────────────────────────────
 

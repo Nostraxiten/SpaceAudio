@@ -30,6 +30,8 @@ class SpaceAudioApplication : Application() {
         // PythonRuntime.warmUp() starts Python on the Main thread (Chaquopy requirement)
         // then loads yt-dlp extractors on an IO thread — all invisible to the user.
         appScope.launch {
+            appContainer.youtubeClientsConfigRepository.refresh()
+            appContainer.updateManager.maybeCheckOnOpen()
             PythonRuntime.warmUp(applicationContext)
         }
     }

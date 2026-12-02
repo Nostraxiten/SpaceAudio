@@ -27,12 +27,17 @@ import com.spaceaudio.app.R
 import com.spaceaudio.app.SpaceAudioApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
 class MusicService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate() {
         super.onCreate()
@@ -51,7 +56,7 @@ class MusicService : MediaSessionService() {
         val basePlayer = playerController.exoPlayer
         val randomCommand = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
         val randomButton = CommandButton.Builder()
-            .setDisplayName("Aleatorio continuo")
+            .setDisplayName("Aleatorio desactivado")
             .setIconResId(R.drawable.ic_shuffle)
             .setSessionCommand(randomCommand)
             .build()
@@ -166,6 +171,19 @@ class MusicService : MediaSessionService() {
             .build()
         mediaSession = session
         addSession(session)
+        serviceScope.launch {
+            playerController.playerState
+                .map { it.isShuffleEnabled }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    val button = CommandButton.Builder()
+                        .setDisplayName(if (enabled) "Aleatorio activado" else "Aleatorio desactivado")
+                        .setIconResId(if (enabled) R.drawable.ic_shuffle_active else R.drawable.ic_shuffle)
+                        .setSessionCommand(randomCommand)
+                        .build()
+                    session.setCustomLayout(listOf(button))
+                }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -206,6 +224,7 @@ class MusicService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        serviceScope.cancel()
         mediaSession?.run {
             release()
             mediaSession = null

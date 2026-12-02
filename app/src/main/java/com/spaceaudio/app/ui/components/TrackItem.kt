@@ -83,7 +83,6 @@ fun TrackItem(
         isCurrentTrack -> SpaceCardBorder.copy(alpha = 0.5f)
         else -> SpaceCardBg.copy(alpha = 0.4f)
     }
-
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -154,7 +153,7 @@ fun TrackItem(
             ) {
                 Text(
                     text = track.title,
-                    color = if (isCurrentTrack) NeonCyan else TextPrimary,
+                    color = TextPrimary,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 15.sp
@@ -288,7 +287,7 @@ fun TrackItem(
                     leadingIcon = {
                         Icon(imageVector = Icons.Default.DeleteOutline, contentDescription = null, tint = LaserPink)
                     },
-                    text = { Text("Eliminar canción", color = LaserPink) },
+                    text = { Text("Eliminar canción", color = TextPrimary) },
                     onClick = {
                         onDelete()
                         showMenu = false

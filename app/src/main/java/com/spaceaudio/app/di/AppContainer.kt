@@ -6,6 +6,10 @@ import com.spaceaudio.app.core.source.BatchDownloadManager
 import com.spaceaudio.app.core.source.direct.DirectAudioUrlSourceProvider
 import com.spaceaudio.app.core.source.tiktok.TikTokAudioSourceProvider
 import com.spaceaudio.app.core.source.youtube.YouTubeAudioSourceProvider
+import com.spaceaudio.app.core.source.youtube.YouTubeClientsConfigRepository
+import com.spaceaudio.app.data.settings.AppSettingsRepository
+import com.spaceaudio.app.core.update.AppUpdateManager
+import com.spaceaudio.app.core.source.spotify.SpotifyImportManager
 import com.spaceaudio.app.data.local.SpaceAudioDatabase
 import com.spaceaudio.app.data.repository.AudioRepository
 import com.spaceaudio.app.data.repository.AudioRepositoryImpl
@@ -17,6 +21,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class AppContainer(private val context: Context) {
+
+    val appSettings: AppSettingsRepository by lazy { AppSettingsRepository(context) }
+    val updateManager: AppUpdateManager by lazy { AppUpdateManager(context, appSettings) }
+    val youtubeClientsConfigRepository: YouTubeClientsConfigRepository by lazy { YouTubeClientsConfigRepository(context) }
+    val spotifyImportManager: SpotifyImportManager by lazy { SpotifyImportManager(context) }
 
     val database: SpaceAudioDatabase by lazy {
         SpaceAudioDatabase.getInstance(context)

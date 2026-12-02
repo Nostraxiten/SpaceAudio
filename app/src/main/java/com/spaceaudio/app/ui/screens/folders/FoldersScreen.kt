@@ -56,6 +56,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -91,9 +93,12 @@ import com.spaceaudio.app.ui.theme.SpaceSurfaceSubtle
 import com.spaceaudio.app.ui.theme.TextMuted
 import com.spaceaudio.app.ui.theme.TextPrimary
 import com.spaceaudio.app.ui.theme.TextSecondary
+import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import java.io.File
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun FoldersScreen(
     audioRepository: AudioRepository,
@@ -106,6 +111,7 @@ fun FoldersScreen(
     modifier: Modifier = Modifier
 ) {
     val folders by audioRepository.getAllFolders().collectAsState(initial = emptyList())
+    val libraryTracks by audioRepository.getAllTracks().collectAsState(initial = emptyList())
     var selectedFolder by remember { mutableStateOf<String?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
@@ -137,8 +143,18 @@ fun FoldersScreen(
                 zipProgressTotal = 0
                 zipProgressLabel = "Preparando archivos..."
                 val tracks = audioRepository.getAllTracksOnce()
+                val playlists = audioRepository.getAllPlaylists().first()
+                val playlistContents = playlists.associate { playlist ->
+                    playlist.id to audioRepository.getTracksForPlaylist(playlist.id).first()
+                }
                 val res = context.contentResolver.openOutputStream(uri)?.use { out ->
-                    ZipBackupManager.exportToZip(out, tracks, profileManager) { current, total, name ->
+                    ZipBackupManager.exportToZip(
+                        outputStream = out,
+                        tracks = tracks,
+                        profileManager = profileManager,
+                        playlists = playlists,
+                        playlistContents = playlistContents
+                    ) { current, total, name ->
                         zipProgressCurrent = current
                         zipProgressTotal = total
                         zipProgressLabel = name
@@ -146,7 +162,7 @@ fun FoldersScreen(
                 } ?: Result.failure(IllegalStateException("No se pudo abrir el archivo de destino"))
                 isZipBusy = false
                 res.onSuccess { count ->
-                    Toast.makeText(context, "Exportadas $count canciones a .zip", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "Exportadas $count canciones, listas y perfil a .zip", Toast.LENGTH_LONG).show()
                 }.onFailure { err ->
                     Toast.makeText(context, "Error al exportar: ${err.message}", Toast.LENGTH_LONG).show()
                 }
@@ -171,7 +187,7 @@ fun FoldersScreen(
                 } ?: Result.failure(IllegalStateException("No se pudo leer el archivo .zip"))
                 isZipBusy = false
                 res.onSuccess { count ->
-                    Toast.makeText(context, "Restauradas $count canciones desde .zip", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "Restauradas $count canciones y las listas incluidas en el .zip", Toast.LENGTH_LONG).show()
                 }.onFailure { err ->
                     Toast.makeText(context, "Error al importar .zip: ${err.message}", Toast.LENGTH_LONG).show()
                 }
@@ -373,7 +389,7 @@ fun FoldersScreen(
                             showBulkDeleteConfirm = false
                         }
                     }) {
-                        Text("Borrar", color = LaserPink, fontWeight = FontWeight.Bold)
+                        Text("Borrar", color = TextPrimary, fontWeight = FontWeight.Bold)
                     }
                 },
                 dismissButton = {
@@ -501,7 +517,7 @@ fun FoldersScreen(
                         },
                         colors = ButtonDefaults.elevatedButtonColors(
                             containerColor = NeonCyan,
-                            contentColor = SpaceBlack
+                            contentColor = com.spaceaudio.app.ui.theme.textColorOn(NeonCyan)
                         ),
                         shape = RoundedCornerShape(10.dp)
                     ) {
@@ -608,7 +624,7 @@ fun FoldersScreen(
                         if (zipProgressTotal > 0) {
                             Text(
                                 text = "${(pct * 100).toInt()}%",
-                                color = NeonCyan,
+                                color = TextPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -655,6 +671,13 @@ fun FoldersScreen(
                 items(displayFolders) { folder ->
                     FolderCard(
                         folder = folder,
+                        trackCount = libraryTracks.count { it.folderName.equals(folder.name, ignoreCase = true) },
+                        artworkUris = libraryTracks.asSequence()
+                            .filter { it.folderName.equals(folder.name, ignoreCase = true) }
+                            .mapNotNull { it.thumbnailUri?.takeIf(String::isNotBlank) }
+                            .distinct()
+                            .take(4)
+                            .toList(),
                         onClick = {
                             selectedTrackIds = emptySet()
                             selectedFolder = folder.name
@@ -709,7 +732,7 @@ fun FoldersScreen(
                         }
                     }
                 ) {
-                    Text("Crear", color = NeonCyan, fontWeight = FontWeight.Bold)
+                    Text("Crear", color = TextPrimary, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -743,7 +766,7 @@ fun FoldersScreen(
                         }
                     }
                 ) {
-                    Text("Eliminar", color = LaserPink, fontWeight = FontWeight.Bold)
+                    Text("Eliminar", color = TextPrimary, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -758,6 +781,8 @@ fun FoldersScreen(
 @Composable
 fun FolderCard(
     folder: FolderEntity,
+    trackCount: Int = folder.trackCount,
+    artworkUris: List<String> = emptyList(),
     onClick: () -> Unit,
     onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -775,17 +800,27 @@ fun FolderCard(
     ) {
         Box(
             modifier = Modifier
-                .size(46.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .size(62.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .background(if (isDownloads) ElectricEmerald.copy(alpha = 0.2f) else NebulaViolet.copy(alpha = 0.2f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = if (isDownloads) Icons.Default.Download else Icons.Default.Folder,
-                contentDescription = null,
-                tint = if (isDownloads) ElectricEmerald else NebulaViolet,
-                modifier = Modifier.size(24.dp)
-            )
+            when {
+                artworkUris.size >= 4 -> Column {
+                    Row { artworkUris.take(2).forEach { uri -> AsyncImage(uri, null, contentScale = ContentScale.Crop, modifier = Modifier.size(31.dp)) } }
+                    Row { artworkUris.drop(2).take(2).forEach { uri -> AsyncImage(uri, null, contentScale = ContentScale.Crop, modifier = Modifier.size(31.dp)) } }
+                }
+                artworkUris.isNotEmpty() -> AsyncImage(
+                    model = artworkUris.first(), contentDescription = null,
+                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
+                )
+                else -> Icon(
+                    imageVector = if (isDownloads) Icons.Default.Download else Icons.Default.Folder,
+                    contentDescription = null,
+                    tint = if (isDownloads) ElectricEmerald else NebulaViolet,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
         }
 
         Spacer(modifier = Modifier.width(14.dp))
@@ -799,7 +834,7 @@ fun FolderCard(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = if (isDownloads) "Carpeta principal de descargas" else folder.path,
+                text = if (isDownloads) "$trackCount canciones · tu colección local" else "$trackCount canciones · colección",
                 color = TextMuted,
                 fontSize = 12.sp,
                 maxLines = 1

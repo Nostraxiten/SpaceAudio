@@ -1,6 +1,14 @@
 package com.spaceaudio.app.ui.screens.library
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -98,6 +106,7 @@ fun LibraryScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val tracks by viewModel.tracks.collectAsState()
+    val downloadQueue by viewModel.downloadQueue.collectAsState()
     val folderNames by viewModel.folderNames.collectAsState()
     val playlists by viewModel.playlists.collectAsState()
 
@@ -221,11 +230,11 @@ fun LibraryScreen(
                 }
                 if (tracks.isNotEmpty()) {
                     Button(
-                        onClick = { onTrackClick(tracks.first(), tracks) },
+                        onClick = { onTrackClick(tracks.first(), if (uiState.selectedFilter == LibraryFilter.DOWNLOADS) downloadQueue else tracks) },
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = NeonCyan,
-                            contentColor = Color.Black
+                            contentColor = com.spaceaudio.app.ui.theme.textColorOn(NeonCyan)
                         )
                     ) {
                         Icon(
@@ -376,7 +385,7 @@ fun LibraryScreen(
                         selected = uiState.selectedPlaylistId == playlist.id,
                         onClick = { viewModel.onPlaylistSelected(playlist.id); profileManager?.applyContainerBackgroundStyle("playlist:${playlist.id}") },
                         label = { Text(playlist.name) },
-                        trailingIcon = { Text("✦", color = NeonCyan, modifier = Modifier.clickable { stylePlaylistId = playlist.id }.padding(start = 4.dp)) },
+                        trailingIcon = { Text("✦", color = TextPrimary, modifier = Modifier.clickable { stylePlaylistId = playlist.id }.padding(start = 4.dp)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = NebulaViolet.copy(alpha = 0.25f),
                             selectedLabelColor = NeonCyan,
@@ -458,15 +467,25 @@ fun LibraryScreen(
                 }
             }
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 100.dp)
-            ) {
-                items(tracks, key = { it.id }) { track ->
-                    val isCurrent = playerState.currentTrack?.id == track.id
-                    val isSelected = track.id in selectedTrackIds
-                    TrackItem(
+            AnimatedContent(
+                targetState = uiState.selectedPlaylistId,
+                transitionSpec = {
+                    (slideInHorizontally(initialOffsetX = { it / 12 }, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) +
+                        fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))) togetherWith
+                        (slideOutHorizontally(targetOffsetX = { -it / 12 }, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) +
+                            fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)))
+                },
+                label = "playlist-track-list"
+            ) { _ ->
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 100.dp)
+                ) {
+                    items(tracks, key = { it.id }) { track ->
+                        val isCurrent = playerState.currentTrack?.id == track.id
+                        val isSelected = track.id in selectedTrackIds
+                        TrackItem(
                         track = track,
                         isCurrentTrack = isCurrent,
                         isPlaying = isCurrent && playerState.isPlaying,
@@ -480,7 +499,7 @@ fun LibraryScreen(
                                     selectedTrackIds + track.id
                                 }
                             } else {
-                                onTrackClick(track, tracks)
+                                onTrackClick(track, if (uiState.selectedFilter == LibraryFilter.DOWNLOADS) downloadQueue else tracks)
                             }
                         },
                         onLongClick = {
@@ -491,8 +510,9 @@ fun LibraryScreen(
                         onAddToQueue = { onAddToQueue(track) },
                         onMoveToFolder = { onMoveToFolder(track) },
                         onEditTrack = { trackToEdit = track },
-                        onDelete = { viewModel.deleteTrack(track) }
-                    )
+                            onDelete = { viewModel.deleteTrack(track) },
+                        )
+                    }
                 }
             }
         }
@@ -511,7 +531,7 @@ fun LibraryScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(onClick = { coverPicker.launch("image/*") }) {
-                        Text("Cambiar portada", color = NeonCyan)
+                        Text("Cambiar portada", color = TextPrimary)
                     }
                     OutlinedTextField(
                         value = titleInput,
@@ -548,7 +568,7 @@ fun LibraryScreen(
                         trackToEdit = null
                     }
                 ) {
-                    Text("Guardar", color = NeonCyan, fontWeight = FontWeight.Bold)
+                    Text("Guardar", color = TextPrimary, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -582,7 +602,7 @@ fun LibraryScreen(
                         showBulkDeleteConfirm = false
                     }
                 ) {
-                    Text("Borrar", color = LaserPink, fontWeight = FontWeight.Bold)
+                    Text("Borrar", color = TextPrimary, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -639,7 +659,7 @@ fun LibraryScreen(
                     selectedTrackIds = emptySet()
                     bulkPlaylistName = ""
                     showBulkPlaylistDialog = false
-                }, enabled = bulkPlaylistName.isNotBlank()) { Text("Crear", color = NeonCyan) }
+                }, enabled = bulkPlaylistName.isNotBlank()) { Text("Crear", color = TextPrimary) }
             },
             dismissButton = { TextButton(onClick = { showBulkPlaylistDialog = false }) { Text("Cancelar", color = TextSecondary) } }
         )

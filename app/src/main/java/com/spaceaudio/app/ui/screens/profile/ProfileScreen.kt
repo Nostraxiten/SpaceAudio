@@ -75,6 +75,7 @@ import com.spaceaudio.app.ui.theme.SpaceSurfaceSubtle
 import com.spaceaudio.app.ui.theme.TextMuted
 import com.spaceaudio.app.ui.theme.TextPrimary
 import com.spaceaudio.app.ui.theme.TextSecondary
+import com.spaceaudio.app.ui.theme.textColorOn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -97,6 +98,7 @@ fun ProfileScreen(
     var accentId by remember(profile.accentId) { mutableStateOf(profile.accentId) }
     var gradientEndId by remember(profile.gradientEndId) { mutableStateOf(profile.gradientEndId) }
     var isDarkTheme by remember(profile.isDarkTheme) { mutableStateOf(profile.isDarkTheme) }
+    var blackWhiteTheme by remember(profile.blackWhiteThemeEnabled) { mutableStateOf(profile.blackWhiteThemeEnabled) }
     var backgroundStyleId by remember(profile.backgroundStyleId) { mutableStateOf(profile.backgroundStyleId) }
     var textColorId by remember(profile.textColorId) { mutableStateOf(profile.textColorId) }
     var borderColorId by remember(profile.borderColorId) { mutableStateOf(profile.borderColorId) }
@@ -169,6 +171,7 @@ fun ProfileScreen(
                     accentId = profile.accentId
                     gradientEndId = profile.gradientEndId
                     isDarkTheme = profile.isDarkTheme
+                    blackWhiteTheme = profile.blackWhiteThemeEnabled
                     backgroundStyleId = profile.backgroundStyleId
                     textColorId = profile.textColorId
                     borderColorId = profile.borderColorId
@@ -187,7 +190,7 @@ fun ProfileScreen(
                     isEditing = true
                 },
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = NeonCyan, contentColor = Color.Black),
+                colors = ButtonDefaults.buttonColors(containerColor = NeonCyan, contentColor = textColorOn(NeonCyan)),
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Editar perfil", fontWeight = FontWeight.Bold) }
         } else {
@@ -212,11 +215,11 @@ fun ProfileScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         TextButton(onClick = { bannerPicker.launch("image/*") }) {
                             Icon(Icons.Default.Image, null, tint = NeonCyan)
-                            Text("Cambiar banner", color = NeonCyan)
+                            Text("Cambiar banner", color = TextPrimary)
                         }
                         TextButton(onClick = { avatarPicker.launch("image/*") }) {
                             Icon(Icons.Default.CameraAlt, null, tint = NeonCyan)
-                            Text("Cambiar foto", color = NeonCyan)
+                            Text("Cambiar foto", color = TextPrimary)
                         }
                     }
                 }
@@ -236,10 +239,6 @@ fun ProfileScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(18.dp))
-                    Text("COLOR DEL TEXTO", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(10.dp))
-                    ColorSwatches(textColorId) { textColorId = it }
                     Spacer(Modifier.height(18.dp))
                     Text("BORDES DE TARJETAS Y CONTROLES", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(10.dp))
@@ -291,6 +290,17 @@ fun ProfileScreen(
 
             Spacer(Modifier.height(14.dp))
             GlassmorphicCard(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Tema Blanco y negro", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                        Text("Negro puro, texto y bordes blancos. Se aplica a toda la app.", color = TextSecondary, fontSize = 12.sp)
+                    }
+                    Switch(checked = blackWhiteTheme, onCheckedChange = { blackWhiteTheme = it }, colors = SwitchDefaults.colors(checkedTrackColor = Color.White, checkedThumbColor = Color.Black))
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            GlassmorphicCard(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("EXPERIENCIA DEL REPRODUCTOR", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     SettingSwitch("Tema automático por hora", "Oscuro de noche y claro de día", autoTheme) { autoTheme = it }
@@ -324,7 +334,7 @@ fun ProfileScreen(
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (selected) NeonCyan.copy(alpha = 0.15f) else SpaceSurfaceSubtle).clickable {
                             pinnedTracks = if (selected) pinnedTracks - track.id else (pinnedTracks + track.id).takeLast(5)
                         }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (selected) "★" else "☆", color = NeonCyan, fontSize = 18.sp)
+                            Text(if (selected) "★" else "☆", color = TextPrimary, fontSize = 18.sp)
                             Spacer(Modifier.size(8.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(track.title, color = TextPrimary, maxLines = 1)
@@ -346,7 +356,7 @@ fun ProfileScreen(
                         isSaving = true
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) {
-                                profileManager.saveProfile(name, description, accentId, gradientEndId, isDarkTheme, avatarUri, bannerUri, username, backgroundStyleId, textColorId, borderColorId, avatarBorderColorId, autoTheme, visualizer, coverFrame, ambientMotion, miniCompact, miniTransparency, miniArtwork, miniNext, pinnedTracks)
+                                profileManager.saveProfile(name, description, accentId, gradientEndId, isDarkTheme, avatarUri, bannerUri, username, backgroundStyleId, textColorId, borderColorId, avatarBorderColorId, autoTheme, visualizer, coverFrame, ambientMotion, miniCompact, miniTransparency, miniArtwork, miniNext, pinnedTracks, blackWhiteTheme)
                             }
                             isSaving = false
                             if (ok) {
@@ -361,7 +371,7 @@ fun ProfileScreen(
                     },
                     enabled = !isSaving,
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = NeonCyan, contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonCyan, contentColor = textColorOn(NeonCyan)),
                     modifier = Modifier.weight(1f)
                 ) { Text(if (isSaving) "Guardando…" else "Guardar perfil", fontWeight = FontWeight.Bold) }
             }
@@ -386,7 +396,7 @@ private fun SettingSwitch(title: String, subtitle: String, checked: Boolean, onC
 private fun ChoiceChips(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         options.forEach { (id, label) ->
-            Text(label, color = if (selected == id) Color.Black else TextPrimary, fontSize = 12.sp,
+            Text(label, color = if (selected == id) textColorOn(NeonCyan) else TextPrimary, fontSize = 12.sp,
                 modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(if (selected == id) NeonCyan else SpaceSurfaceSubtle).clickable { onSelect(id) }.padding(horizontal = 11.dp, vertical = 7.dp))
         }
     }
@@ -410,7 +420,7 @@ private fun ProfilePreview(
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(SpaceCardBg)) {
         Box(Modifier.fillMaxWidth().height(164.dp).background(gradient).then(if (onChangeBanner != null) Modifier.clickable { onChangeBanner() } else Modifier), contentAlignment = Alignment.BottomEnd) {
             if (bannerModel != null) AsyncImage(model = bannerModel, contentDescription = "Banner del perfil", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            if (onChangeBanner != null) Text("Cambiar banner", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(12.dp).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(8.dp)).padding(horizontal = 9.dp, vertical = 5.dp))
+            if (onChangeBanner != null) Text("Cambiar banner", color = textColorOn(Color.Black), fontSize = 12.sp, modifier = Modifier.padding(12.dp).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(8.dp)).padding(horizontal = 9.dp, vertical = 5.dp))
         }
         Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 18.dp)) {
             val avatarBorder = if (profile.avatarBorderColorId == "accent") AppThemeState.presets.firstOrNull { it.id == profile.accentId }?.color ?: NeonCyan else AppThemeState.presets.firstOrNull { it.id == profile.avatarBorderColorId }?.color ?: AvatarBorderColor
@@ -433,7 +443,7 @@ private fun ProfilePreview(
                         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(SpaceSurfaceSubtle), contentAlignment = Alignment.Center) {
                                 if (!track.thumbnailUri.isNullOrBlank()) AsyncImage(track.thumbnailUri, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                else Text("♫", color = NeonCyan)
+                                else Text("♫", color = TextPrimary)
                             }
                             Spacer(Modifier.size(8.dp))
                             Column {

@@ -4,15 +4,6 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Clean orbital sound mark: an open orbit around a compact three-bar waveform. -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#EAFBFF"
-        android:strokeWidth="5"
-        android:strokeLineCap="round"
-        android:pathData="M79,35c-5.8,-8.1 -15,-13 -25,-13c-17.7,0 -32,14.3 -32,32s14.3,32 32,32c10,0 19.2,-4.9 25,-13" />
-    <path android:fillColor="#00D7E8" android:pathData="M34,47h8v14h-8z" />
-    <path android:fillColor="#00D7E8" android:pathData="M49,36h8v36h-8z" />
-    <path android:fillColor="#00D7E8" android:pathData="M64,44h8v20h-8z" />
-    <path android:fillColor="#A98BFF" android:pathData="M79,24a4,4 0,1 0,0 8a4,4 0,1 0,0 -8" />
+    <!-- Minimal sound-wave mark: seven rounded vertical bars. -->
+    <path android:fillColor="#F4EEE4" android:pathData="M22,45h8v18h-8z M36,34h8v40h-8z M50,25h8v58h-8z M64,39h8v32h-8z M78,30h8v48h-8z" />
 </vector>

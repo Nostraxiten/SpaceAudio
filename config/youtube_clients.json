@@ -1,0 +1,4 @@
+{
+  "schemaVersion": 1,
+  "clients": ["ios", "mweb", "web_creator", "android_creator", "android_vr", "android"]
+}

@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.spaceaudio.app.ui.theme.NeonCyan
 import com.spaceaudio.app.ui.theme.SpaceBlack
+import com.spaceaudio.app.ui.theme.textColorOn
 
 /**
  * 5-Minute Glowing NEW Badge component.
@@ -73,7 +74,7 @@ fun NewBadge(
     ) {
         Text(
             text = text,
-            color = SpaceBlack,
+            color = textColorOn(NeonCyan),
             fontSize = 9.sp,
             fontWeight = FontWeight.Black,
             letterSpacing = 0.8.sp

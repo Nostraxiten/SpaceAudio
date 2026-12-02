@@ -47,6 +47,7 @@ data class UserProfile(
     val bannerPath: String? = null,
     val gradientEndId: String = "nebula_violet",
     val isDarkTheme: Boolean = true,
+    val blackWhiteThemeEnabled: Boolean = false,
     val username: String = "",
     val backgroundStyleId: String = "deep_space",
     val textColorId: String = "auto",
@@ -103,6 +104,8 @@ object AppThemeState {
     var accentColor by mutableStateOf(Color(0xFF1DB954))
         private set
     var isDarkTheme by mutableStateOf(true)
+        private set
+    var blackWhiteThemeEnabled by mutableStateOf(false)
         private set
     var backgroundStyleId by mutableStateOf("deep_space")
         private set
@@ -168,9 +171,12 @@ object AppThemeState {
     }
 
     fun backgroundGradientColors(): List<Color> {
+        if (blackWhiteThemeEnabled) return listOf(Color(0xFF000000), Color(0xFF000000))
         val style = backgroundStyles.firstOrNull { it.id == (containerStyleOverride ?: backgroundStyleId) } ?: backgroundStyles.first()
         return (if (isDarkTheme) style.darkColors else style.lightColors).map(::Color)
     }
+
+    fun applyBlackWhiteTheme(enabled: Boolean) { blackWhiteThemeEnabled = enabled }
 
     fun setContainerStyle(styleId: String?) {
         containerStyleOverride = styleId?.takeIf { id -> backgroundStyles.any { it.id == id } }
@@ -227,6 +233,7 @@ class ProfileManager(context: Context) {
     init {
         AppThemeState.applyPreset(_profile.value.accentId)
         AppThemeState.applyTheme(_profile.value.isDarkTheme, _profile.value.autoThemeByTime)
+        AppThemeState.applyBlackWhiteTheme(_profile.value.blackWhiteThemeEnabled)
         AppThemeState.applyPersonalization(_profile.value.backgroundStyleId, _profile.value.textColorId, _profile.value.borderColorId, _profile.value.avatarBorderColorId)
         AppThemeState.applyAdvancedAppearance(_profile.value.visualizerMode, _profile.value.coverFrameStyleId, _profile.value.ambientMotionEnabled, _profile.value.miniPlayerCompact, _profile.value.miniPlayerTransparency, _profile.value.miniPlayerShowArtwork, _profile.value.miniPlayerShowNext, _profile.value.pinnedTrackIds)
     }
@@ -244,6 +251,7 @@ class ProfileManager(context: Context) {
             bannerPath = bannerPath,
             gradientEndId = prefs.getString("gradient_end_id", "nebula_violet") ?: "nebula_violet",
             isDarkTheme = prefs.getBoolean("dark_theme", true),
+            blackWhiteThemeEnabled = prefs.getBoolean("black_white_theme", false),
             username = prefs.getString("username", "") ?: "",
             backgroundStyleId = prefs.getString("background_style_id", "deep_space") ?: "deep_space",
             textColorId = prefs.getString("text_color_id", "auto") ?: "auto",
@@ -313,6 +321,7 @@ class ProfileManager(context: Context) {
         miniPlayerShowArtwork: Boolean = true,
         miniPlayerShowNext: Boolean = true,
         pinnedTrackIds: List<Long> = emptyList()
+        ,blackWhiteThemeEnabled: Boolean = false
     ): Boolean {
         val avatarSaved = avatarUri?.let { copyImage(it, avatarFile) {} } ?: true
         val bannerSaved = bannerUri?.let { copyImage(it, bannerFile) {} } ?: true
@@ -328,6 +337,7 @@ class ProfileManager(context: Context) {
             .putString("accent_id", cleanAccent)
             .putString("gradient_end_id", cleanGradient)
             .putBoolean("dark_theme", isDarkTheme)
+            .putBoolean("black_white_theme", blackWhiteThemeEnabled)
             .putString("username", cleanUsername)
             .putString("background_style_id", backgroundStyleId)
             .putString("text_color_id", textColorId)
@@ -345,6 +355,7 @@ class ProfileManager(context: Context) {
             .apply()
         AppThemeState.applyPreset(cleanAccent)
         AppThemeState.applyTheme(isDarkTheme, autoThemeByTime)
+        AppThemeState.applyBlackWhiteTheme(blackWhiteThemeEnabled)
         AppThemeState.applyPersonalization(backgroundStyleId, textColorId, borderColorId, avatarBorderColorId)
         AppThemeState.applyAdvancedAppearance(visualizerMode, coverFrameStyleId, ambientMotionEnabled, miniPlayerCompact, miniPlayerTransparency, miniPlayerShowArtwork, miniPlayerShowNext, pinnedTrackIds)
         _profile.value = UserProfile(
@@ -355,6 +366,7 @@ class ProfileManager(context: Context) {
             bannerPath = bannerFile.takeIf { it.isFile && it.length() > 0L }?.absolutePath,
             gradientEndId = cleanGradient,
             isDarkTheme = isDarkTheme,
+            blackWhiteThemeEnabled = blackWhiteThemeEnabled,
             username = cleanUsername,
             backgroundStyleId = AppThemeState.backgroundStyleId,
             textColorId = AppThemeState.textColorId,
@@ -417,6 +429,7 @@ class ProfileManager(context: Context) {
         put("description", _profile.value.description)
         put("gradientEndId", _profile.value.gradientEndId)
         put("isDarkTheme", _profile.value.isDarkTheme)
+        put("blackWhiteThemeEnabled", _profile.value.blackWhiteThemeEnabled)
         put("username", _profile.value.username)
         put("backgroundStyleId", _profile.value.backgroundStyleId)
         put("textColorId", _profile.value.textColorId)
@@ -440,6 +453,7 @@ class ProfileManager(context: Context) {
         val description = json.optString("description", "")
         val gradientEndId = json.optString("gradientEndId", "").ifBlank { null }
         val isDarkTheme = json.optBoolean("isDarkTheme", _profile.value.isDarkTheme)
+        val blackWhiteThemeEnabled = json.optBoolean("blackWhiteThemeEnabled", _profile.value.blackWhiteThemeEnabled)
         val username = json.optString("username", _profile.value.username)
         val backgroundStyleId = json.optString("backgroundStyleId", _profile.value.backgroundStyleId)
         val textColorId = json.optString("textColorId", _profile.value.textColorId)
@@ -460,11 +474,12 @@ class ProfileManager(context: Context) {
         updateDescription(description)
         if (gradientEndId != null) updateGradientEnd(gradientEndId)
         updateTheme(isDarkTheme)
-        _profile.value = _profile.value.copy(username = username, backgroundStyleId = backgroundStyleId, textColorId = textColorId, borderColorId = borderColorId, avatarBorderColorId = avatarBorderColorId, autoThemeByTime = autoTheme, visualizerMode = visualizer, coverFrameStyleId = coverFrame, ambientMotionEnabled = ambient, miniPlayerCompact = miniCompact, miniPlayerTransparency = miniTransparency, miniPlayerShowArtwork = miniArtwork, miniPlayerShowNext = miniNext, pinnedTrackIds = pinned)
+        _profile.value = _profile.value.copy(username = username, blackWhiteThemeEnabled = blackWhiteThemeEnabled, backgroundStyleId = backgroundStyleId, textColorId = textColorId, borderColorId = borderColorId, avatarBorderColorId = avatarBorderColorId, autoThemeByTime = autoTheme, visualizerMode = visualizer, coverFrameStyleId = coverFrame, ambientMotionEnabled = ambient, miniPlayerCompact = miniCompact, miniPlayerTransparency = miniTransparency, miniPlayerShowArtwork = miniArtwork, miniPlayerShowNext = miniNext, pinnedTrackIds = pinned)
         prefs.edit().putString("username", username).putString("background_style_id", backgroundStyleId).putString("text_color_id", textColorId).putString("border_color_id", borderColorId).putString("avatar_border_color_id", avatarBorderColorId).apply()
         AppThemeState.applyPersonalization(backgroundStyleId, textColorId, borderColorId, avatarBorderColorId)
         AppThemeState.applyTheme(isDarkTheme, autoTheme)
+        AppThemeState.applyBlackWhiteTheme(blackWhiteThemeEnabled)
         AppThemeState.applyAdvancedAppearance(visualizer, coverFrame, ambient, miniCompact, miniTransparency, miniArtwork, miniNext, pinned)
-        prefs.edit().putBoolean("auto_theme", autoTheme).putString("visualizer_mode", visualizer).putString("cover_frame_style", coverFrame).putBoolean("ambient_motion", ambient).putBoolean("mini_compact", miniCompact).putFloat("mini_transparency", miniTransparency).putBoolean("mini_artwork", miniArtwork).putBoolean("mini_next", miniNext).putString("pinned_track_ids", org.json.JSONArray(pinned).toString()).putString("container_background_styles", containerStyles.toString()).apply()
+        prefs.edit().putBoolean("black_white_theme", blackWhiteThemeEnabled).putBoolean("auto_theme", autoTheme).putString("visualizer_mode", visualizer).putString("cover_frame_style", coverFrame).putBoolean("ambient_motion", ambient).putBoolean("mini_compact", miniCompact).putFloat("mini_transparency", miniTransparency).putBoolean("mini_artwork", miniArtwork).putBoolean("mini_next", miniNext).putString("pinned_track_ids", org.json.JSONArray(pinned).toString()).putString("container_background_styles", containerStyles.toString()).apply()
     }
 }

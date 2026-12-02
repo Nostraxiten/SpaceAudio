@@ -316,19 +316,15 @@ def _build_youtube_options(temporary_dir: Path, player_clients: list, on_progres
         "no_warnings": True,
         "retries": 3,
         "fragment_retries": 3,
+        # A previous client attempt may have left a partial segment behind.
+        # Do not let yt-dlp resume that stale file across client fallbacks.
+        "continuedl": False,
+        "overwrites": True,
+        "nopart": True,
         "extractor_args": {
             "youtube": {
                 "player_client": player_clients,
-                "player_skip": ["webpage", "configs"],
             }
-        },
-        "http_headers": {
-            "User-Agent": (
-                "com.google.ios.youtube/19.45.4 "
-                "(iPhone16,2; U; CPU iPhone OS 18_1_0 like Mac OS X)"
-            ),
-            "X-YouTube-Client-Name": "5",
-            "X-YouTube-Client-Version": "19.45.4",
         },
         "progress_hooks": [on_progress],
     }
@@ -351,7 +347,37 @@ def _build_generic_options(temporary_dir: Path, on_progress) -> dict:
     }
 
 
-def analyze_url(url: str) -> str:
+def _validated_player_clients(player_clients):
+    defaults = ["ios", "mweb", "web_creator", "android_creator", "android_vr", "android"]
+    allowed = set(defaults)
+    if not isinstance(player_clients, (list, tuple)):
+        return defaults
+    clients = []
+    for client in player_clients:
+        if isinstance(client, str) and client.strip().lower() in allowed:
+            name = client.strip().lower()
+            if name not in clients:
+                clients.append(name)
+    return clients or defaults
+
+
+def _youtube_client_strategies(player_clients):
+    clients = _validated_player_clients(player_clients)
+    strategies = [[client] for client in clients]
+    strategies.extend([clients[:i] for i in range(2, len(clients) + 1)])
+    # Keep one deterministic fallback even when a remote config omits a client.
+    strategies.append(["ios", "mweb"])
+    unique = []
+    seen = set()
+    for strategy in strategies:
+        key = tuple(strategy)
+        if key and key not in seen:
+            seen.add(key)
+            unique.append(strategy)
+    return unique
+
+
+def analyze_url(url: str, player_clients=None) -> str:
     """Extract metadata without downloading the media."""
     if _is_tiktok_music_url(url):
         info = _fetch_tiktok_music_info(url)
@@ -372,7 +398,7 @@ def analyze_url(url: str) -> str:
     if _is_youtube_url(url):
         opts["extractor_args"] = {
             "youtube": {
-                "player_client": ["ios", "mweb"],
+                "player_client": _validated_player_clients(player_clients),
                 "player_skip": ["webpage", "configs"],
             }
         }
@@ -398,7 +424,51 @@ def analyze_url(url: str) -> str:
     return json.dumps(result)
 
 
-def download_audio(url: str, output_dir: str) -> str:
+def search_youtube(query: str, player_clients=None, limit: int = 5, cancel_token=None) -> str:
+    """Return a small flat set of YouTube candidates for metadata matching."""
+    clean_query = (query or "").strip()
+    if not clean_query:
+        return "[]"
+    result_limit = max(1, min(int(limit or 5), 5))
+    clients = _validated_player_clients(player_clients)
+    options = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "socket_timeout": 8,
+        "extract_flat": "in_playlist",
+        "playlistend": result_limit,
+        "noplaylist": False,
+        "extractor_args": {"youtube": {"player_client": clients}},
+    }
+    with yt_dlp.YoutubeDL(options) as downloader:
+        info = downloader.extract_info("ytsearch" + str(result_limit) + ":" + clean_query, download=False) or {}
+    if cancel_token is not None and cancel_token.get():
+        return "[]"
+    candidates = []
+    for entry in (info.get("entries") or [])[:result_limit]:
+        if not entry:
+            continue
+        video_id = str(entry.get("id") or "")
+        webpage_url = entry.get("webpage_url") or ("https://www.youtube.com/watch?v=" + video_id if video_id else "")
+        if not webpage_url or not _is_youtube_url(webpage_url):
+            continue
+        candidates.append({
+            "id": video_id,
+            "url": webpage_url,
+            "title": entry.get("track") or entry.get("title") or "",
+            "artist": entry.get("artist") or entry.get("uploader") or entry.get("channel") or "",
+            "durationMs": int(float(entry.get("duration") or 0) * 1000),
+            "uploader": entry.get("uploader") or entry.get("channel") or "",
+            "thumbnailUrl": entry.get("thumbnail") or "",
+        })
+    return json.dumps(candidates)
+
+
+def download_audio(url: str, output_dir: str, player_clients=None, cancel_token=None) -> str:
+    def check_cancelled():
+        if cancel_token is not None and cancel_token.get():
+            raise RuntimeError("Descarga cancelada por el usuario")
     destination = Path(output_dir)
     destination.mkdir(parents=True, exist_ok=True)
     temporary_dir = destination / ".yt-dlp"
@@ -447,16 +517,14 @@ def download_audio(url: str, output_dir: str) -> str:
 
     def on_progress(data):
         nonlocal downloaded_path
+        check_cancelled()
         if data.get("status") == "finished":
             downloaded_path = data.get("filename")
 
     if _is_youtube_url(url):
         strategies = [
-            _build_youtube_options(temporary_dir, ["ios"], on_progress),
-            _build_youtube_options(temporary_dir, ["mweb"], on_progress),
-            _build_youtube_options(temporary_dir, ["ios", "mweb"], on_progress),
-            _build_youtube_options(temporary_dir, ["web_creator", "android_creator"], on_progress),
-            _build_youtube_options(temporary_dir, ["android_vr", "android"], on_progress),
+            _build_youtube_options(temporary_dir, clients, on_progress)
+            for clients in _youtube_client_strategies(player_clients)
         ]
     else:
         strategies = [_build_generic_options(temporary_dir, on_progress)]
@@ -464,6 +532,7 @@ def download_audio(url: str, output_dir: str) -> str:
     last_error = None
     for opts in strategies:
         try:
+            check_cancelled()
             downloaded_path = None
             with yt_dlp.YoutubeDL(opts) as downloader:
                 info = downloader.extract_info(url, download=True)
@@ -472,6 +541,8 @@ def download_audio(url: str, output_dir: str) -> str:
             if downloaded_path and Path(downloaded_path).is_file() and Path(downloaded_path).stat().st_size > 0:
                 break
         except Exception as e:
+            if cancel_token is not None and cancel_token.get():
+                raise RuntimeError("Descarga cancelada por el usuario")
             last_error = e
             downloaded_path = None
             info = None

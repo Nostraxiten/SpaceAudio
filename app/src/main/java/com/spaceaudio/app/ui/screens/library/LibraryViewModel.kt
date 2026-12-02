@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -50,13 +51,22 @@ class LibraryViewModel(
     val playlists: StateFlow<List<PlaylistEntity>> = audioRepository.getAllPlaylists().stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
+    val downloadQueue: StateFlow<List<TrackEntity>> = audioRepository.getTracksByFolder("Downloads").stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val baseTracks = _uiState.flatMapLatest { state ->
         when {
             state.selectedPlaylistId != null -> audioRepository.getTracksForPlaylist(state.selectedPlaylistId)
+            state.selectedFilter == LibraryFilter.DOWNLOADS -> audioRepository.getTracksByFolder("Downloads").map { downloads ->
+                val query = state.searchQuery.trim()
+                if (query.isBlank()) downloads else downloads.filter { track ->
+                    track.title.contains(query, ignoreCase = true) || track.artist.contains(query, ignoreCase = true) ||
+                        track.album.contains(query, ignoreCase = true)
+                }
+            }
             state.searchQuery.isNotBlank() -> audioRepository.searchTracks(state.searchQuery)
-            state.selectedFilter == LibraryFilter.DOWNLOADS -> audioRepository.getTracksByFolder("Downloads")
             state.selectedFilter == LibraryFilter.FAVORITES -> audioRepository.getFavoriteTracks()
             else -> audioRepository.getAllTracks()
         }

@@ -2,9 +2,11 @@ package com.spaceaudio.app.data.storage
 
 import android.net.Uri
 import com.spaceaudio.app.data.local.entity.TrackEntity
+import com.spaceaudio.app.data.local.entity.PlaylistEntity
 import com.spaceaudio.app.data.repository.AudioRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -26,12 +28,15 @@ object ZipBackupManager {
     private const val PROFILE_JSON_NAME = "profile.json"
     private const val PROFILE_AVATAR_NAME = "profile_avatar.jpg"
     private const val PROFILE_BANNER_NAME = "profile_banner.jpg"
+    private const val PLAYLISTS_NAME = "playlists.json"
     private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "ogg", "flac", "wav")
 
     suspend fun exportToZip(
         outputStream: OutputStream,
         tracks: List<TrackEntity>,
         profileManager: ProfileManager? = null,
+        playlists: List<PlaylistEntity> = emptyList(),
+        playlistContents: Map<Long, List<TrackEntity>> = emptyMap(),
         onProgress: (current: Int, total: Int, currentName: String) -> Unit = { _, _, _ -> }
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
@@ -109,6 +114,27 @@ object ZipBackupManager {
                 zos.write(manifest.toString(2).toByteArray(Charsets.UTF_8))
                 zos.closeEntry()
 
+                val playlistJson = JSONArray().apply {
+                    playlists.forEach { playlist ->
+                        val members = JSONArray().apply {
+                            playlistContents[playlist.id].orEmpty().forEach { member ->
+                                put(JSONObject().apply {
+                                    put("originalUrl", member.originalUrl ?: "")
+                                    put("title", member.title)
+                                    put("artist", member.artist)
+                                })
+                            }
+                        }
+                        put(JSONObject().apply {
+                            put("name", playlist.name)
+                            put("tracks", members)
+                        })
+                    }
+                }
+                zos.putNextEntry(ZipEntry(PLAYLISTS_NAME))
+                zos.write(playlistJson.toString(2).toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
                 // Export local profile (name, theme color, avatar image)
                 profileManager?.let { pm ->
                     zos.putNextEntry(ZipEntry(PROFILE_JSON_NAME))
@@ -144,6 +170,7 @@ object ZipBackupManager {
             val extractedFiles = mutableMapOf<String, File>()
             val extractedArtwork = mutableMapOf<String, File>()
             var manifestJson: String? = null
+            var playlistsJson: String? = null
             var profileJsonStr: String? = null
             var avatarBytes: ByteArray? = null
             var bannerBytes: ByteArray? = null
@@ -155,6 +182,8 @@ object ZipBackupManager {
                         val safeName = entry.name.replace("\\", "/")
                         if (safeName == MANIFEST_NAME) {
                             manifestJson = zis.readBytes().toString(Charsets.UTF_8)
+                        } else if (safeName == PLAYLISTS_NAME) {
+                            playlistsJson = zis.readBytes().toString(Charsets.UTF_8)
                         } else if (safeName == PROFILE_JSON_NAME) {
                             profileJsonStr = zis.readBytes().toString(Charsets.UTF_8)
                         } else if (safeName == PROFILE_AVATAR_NAME) {
@@ -205,6 +234,10 @@ object ZipBackupManager {
             var restoredCount = 0
             // Pre-load existing originalUrls for fast dedup
             val existingUrls = audioRepository.getExistingOriginalUrls().toMutableSet()
+            val tracksByFingerprint = mutableMapOf<String, TrackEntity>()
+            audioRepository.getAllTracksOnce().forEach { existing ->
+                tracksByFingerprint[trackFingerprint(existing.originalUrl, existing.title, existing.artist)] = existing
+            }
 
             // Restore manifest-backed tracks first, then any standalone audio files
             val orderedFiles = extractedFiles.values.distinct()
@@ -291,6 +324,34 @@ object ZipBackupManager {
                 if (insertedId > 0) {
                     restoredCount++
                     if (originalUrl != null) existingUrls.add(originalUrl)
+                    tracksByFingerprint[trackFingerprint(originalUrl, title, artist)] = entity.copy(id = insertedId)
+                }
+            }
+
+            // Versioned backups also preserve ordered playlists. Legacy ZIPs simply omit this file.
+            playlistsJson?.let { raw ->
+                val existingPlaylists = audioRepository.getAllPlaylists().first().associateBy { it.name.trim().lowercase() }.toMutableMap()
+                val array = JSONArray(raw)
+                for (i in 0 until array.length()) {
+                    val playlist = array.optJSONObject(i) ?: continue
+                    val name = playlist.optString("name").trim().take(80)
+                    if (name.isBlank()) continue
+                    val playlistId = existingPlaylists[name.lowercase()]?.id ?: audioRepository.createPlaylist(name).also { id ->
+                        existingPlaylists[name.lowercase()] = PlaylistEntity(id = id, name = name)
+                    }
+                    val members = playlist.optJSONArray("tracks") ?: JSONArray()
+                    val restoredMembers = buildList {
+                        for (memberIndex in 0 until members.length()) {
+                            val member = members.optJSONObject(memberIndex) ?: continue
+                            val fingerprint = trackFingerprint(
+                                member.optString("originalUrl").ifBlank { null },
+                                member.optString("title"),
+                                member.optString("artist")
+                            )
+                            tracksByFingerprint[fingerprint]?.let(::add)
+                        }
+                    }
+                    audioRepository.addTracksToPlaylist(playlistId, restoredMembers)
                 }
             }
 
@@ -327,4 +388,8 @@ object ZipBackupManager {
             idx++
         }
     }
+
+    private fun trackFingerprint(originalUrl: String?, title: String, artist: String): String =
+        originalUrl?.takeIf(String::isNotBlank)?.let { "url:$it" }
+            ?: "meta:${title.trim().lowercase()}\u0000${artist.trim().lowercase()}"
 }

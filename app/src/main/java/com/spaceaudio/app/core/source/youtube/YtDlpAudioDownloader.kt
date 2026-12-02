@@ -8,14 +8,19 @@ import com.spaceaudio.app.core.PythonRuntime
 import com.spaceaudio.app.core.source.AudioMetadata
 import com.spaceaudio.app.core.source.DownloadProgress
 import com.spaceaudio.app.core.source.DownloadStage
+import com.spaceaudio.app.data.settings.AppSettingsRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 class YtDlpAudioDownloader(context: Context) {
+    private val cancelled = AtomicBoolean(false)
+    fun cancel() { cancelled.set(true) }
 
     private val applicationContext = context.applicationContext
+    private val appSettings = AppSettingsRepository(applicationContext)
 
     suspend fun download(
         url: String,
@@ -23,6 +28,7 @@ class YtDlpAudioDownloader(context: Context) {
         destinationDirectory: File,
         onProgress: (DownloadProgress) -> Unit
     ): Result<DownloadedYouTubeAudio> = withContext(Dispatchers.IO) {
+        cancelled.set(false)
         try {
             PythonRuntime.ensureStarted(applicationContext)
 
@@ -39,11 +45,13 @@ class YtDlpAudioDownloader(context: Context) {
 
             // Invoke Python yt-dlp downloader — multi-client iOS/mweb cascade handles 403
             val resultJson = try {
+                val youtubeClients = appSettings.youtubeClients()
                 Python.getInstance()
                     .getModule("youtube_downloader")
-                    .callAttr("download_audio", url, temporaryDirectory.absolutePath)
+                    .callAttr("download_audio", url, temporaryDirectory.absolutePath, youtubeClients, cancelled)
                     .toString()
             } catch (e: Exception) {
+                if (cancelled.get()) throw kotlinx.coroutines.CancellationException("Descarga cancelada")
                 throw IllegalStateException(
                     "Failed to download YouTube audio. " +
                     "Check your internet connection or try again later.\n" +

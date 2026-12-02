@@ -34,6 +34,8 @@ class YouTubeAudioSourceProvider(
     private val context: Context? = null,
     private val httpClient: OkHttpClient = defaultHttpClient()
 ) : AudioSourceProvider {
+    @Volatile private var activeDownloader: YtDlpAudioDownloader? = null
+    override fun cancelCurrentWork() { activeDownloader?.cancel() }
 
     override val providerId: String = "youtube"
     override val displayName: String = "YouTube"
@@ -209,12 +211,19 @@ class YouTubeAudioSourceProvider(
         val ctx = context
         if (ctx != null) {
             Log.d(TAG, "🎯 Trying primary pipeline: yt-dlp (iOS multi-client)")
-            val ytDlpResult = YtDlpAudioDownloader(ctx).download(
+            val downloader = YtDlpAudioDownloader(ctx)
+            activeDownloader = downloader
+            val ytDlpResult = downloader.download(
                 url = normalized,
                 customTitle = customTitle,
                 destinationDirectory = destinationDirectory,
                 onProgress = onProgress
             )
+            activeDownloader = null
+
+            if (ytDlpResult.exceptionOrNull() is kotlinx.coroutines.CancellationException) {
+                return@withContext Result.failure(ytDlpResult.exceptionOrNull()!!)
+            }
 
             ytDlpResult.onSuccess { downloaded ->
                 Log.d(TAG, "✅ yt-dlp succeeded: ${downloaded.file.name}")

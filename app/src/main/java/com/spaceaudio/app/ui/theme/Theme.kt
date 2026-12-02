@@ -16,13 +16,16 @@ fun SpaceAudioTheme(
     darkTheme: Boolean = AppThemeState.isDarkTheme,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) darkColorScheme(
-        primary = NeonCyan, onPrimary = SpaceBlack, secondary = NebulaViolet,
+    val monochrome = AppThemeState.blackWhiteThemeEnabled
+    val colorScheme = if (darkTheme || monochrome) darkColorScheme(
+        primary = if (monochrome) androidx.compose.ui.graphics.Color.White else NeonCyan,
+        onPrimary = textColorOn(NeonCyan), secondary = if (monochrome) androidx.compose.ui.graphics.Color.White else NebulaViolet,
         onSecondary = TextPrimary, tertiary = ElectricEmerald, background = SpaceBlack,
         onBackground = TextPrimary, surface = SpaceCardBg, onSurface = TextPrimary,
-        surfaceVariant = SpaceSurfaceSubtle, onSurfaceVariant = TextSecondary, outline = SpaceCardBorder
+        surfaceVariant = SpaceSurfaceSubtle, onSurfaceVariant = TextSecondary, outline = SpaceCardBorder,
+        surfaceTint = if (monochrome) androidx.compose.ui.graphics.Color.White else NeonCyan
     ) else lightColorScheme(
-        primary = NeonCyan, onPrimary = SpaceBlack, secondary = NebulaViolet,
+        primary = NeonCyan, onPrimary = textColorOn(NeonCyan), secondary = NebulaViolet,
         onSecondary = TextPrimary, tertiary = ElectricEmerald, background = SpaceDarkBg,
         onBackground = TextPrimary, surface = SpaceCardBg, onSurface = TextPrimary,
         surfaceVariant = SpaceSurfaceSubtle, onSurfaceVariant = TextSecondary, outline = SpaceCardBorder
@@ -32,10 +35,10 @@ fun SpaceAudioTheme(
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
-                window.statusBarColor = SpaceDarkBg.toArgb()
-                window.navigationBarColor = SpaceDarkBg.toArgb()
-                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
-                WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !darkTheme
+                window.statusBarColor = (if (monochrome) androidx.compose.ui.graphics.Color.Black else SpaceDarkBg).toArgb()
+                window.navigationBarColor = (if (monochrome) androidx.compose.ui.graphics.Color.Black else SpaceDarkBg).toArgb()
+                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme && !monochrome
+                WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !darkTheme && !monochrome
             }
         }
     }

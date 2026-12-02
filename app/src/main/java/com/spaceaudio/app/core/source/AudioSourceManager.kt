@@ -11,6 +11,9 @@ class AudioSourceManager(
         DirectAudioUrlSourceProvider()
     )
 ) {
+    @Volatile private var activeProvider: AudioSourceProvider? = null
+
+    fun cancelCurrentWork() { activeProvider?.cancelCurrentWork() }
 
     /**
      * Resolves the matching provider for the given URL.
@@ -45,11 +48,12 @@ class AudioSourceManager(
             ?: return Result.failure(IllegalArgumentException("Unsupported source"))
 
         val normalized = provider.normalizeUrl(url)
-        return provider.obtainAudio(
+        activeProvider = provider
+        return try { provider.obtainAudio(
             url = normalized,
             customTitle = customTitle,
             destinationDirectory = destinationDirectory,
             onProgress = onProgress
-        )
+        ) } finally { activeProvider = null }
     }
 }
