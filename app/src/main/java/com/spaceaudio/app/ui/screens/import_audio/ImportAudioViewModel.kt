@@ -10,6 +10,8 @@ import com.spaceaudio.app.core.source.spotify.SpotifyImportManager
 import com.spaceaudio.app.core.source.spotify.SpotifyImportResolution
 import com.spaceaudio.app.core.source.UrlListParser
 import com.spaceaudio.app.core.source.tiktok.TikTokUrlParser
+import com.spaceaudio.app.core.source.youtube.YouTubePlaylistExtractor
+import com.spaceaudio.app.core.source.youtube.YouTubePlaylistResult
 import com.spaceaudio.app.core.source.youtube.YouTubeUrlParser
 import com.spaceaudio.app.data.local.entity.TrackEntity
 import com.spaceaudio.app.data.repository.AudioRepository
@@ -43,6 +45,9 @@ data class ImportUiState(
     val customArtist: String = "",
     val spotifyResolution: SpotifyImportResolution? = null,
     val selectedYouTubeUrl: String? = null,
+    val youtubePlaylist: YouTubePlaylistResult? = null,
+    val selectedPlaylistItemUrls: Set<String> = emptySet(),
+    val detectedPlaylistIdForVideoUrl: String? = null,
     val noticeMessage: String? = null,
     val selectedFolder: String = "Downloads",
     val downloadProgress: DownloadProgress? = null,
@@ -68,7 +73,8 @@ class ImportAudioViewModel(
     private val batchDownloadManager: BatchDownloadManager? = null,
     initialBatchDraft: String = "",
     private val onBatchDraftChanged: (String) -> Unit = {},
-    private val spotifyImportManager: SpotifyImportManager? = null
+    private val spotifyImportManager: SpotifyImportManager? = null,
+    private val youtubePlaylistExtractor: YouTubePlaylistExtractor? = null
 ) : ViewModel() {
     private var analysisJob: Job? = null
     private var downloadJob: Job? = null
@@ -117,9 +123,12 @@ class ImportAudioViewModel(
     fun onUrlChanged(newUrl: String) {
         val trimmed = newUrl.trim()
         val isSpotify = com.spaceaudio.app.core.source.spotify.SpotifyMetadataProvider.extractSpotifyTrackId(trimmed) != null
-        val isYouTube = YouTubeUrlParser.extractVideoId(trimmed) != null
-        val isTikTok = !isYouTube && TikTokUrlParser.isTikTokUrl(trimmed)
-        val isDirect = !isYouTube && !isTikTok && (
+        val playlistId = YouTubeUrlParser.extractPlaylistId(trimmed)
+        val isYouTubeVideo = YouTubeUrlParser.extractVideoId(trimmed) != null
+        val isYouTubePlaylist = !isYouTubeVideo && playlistId != null
+        val isYouTubeAny = isYouTubeVideo || isYouTubePlaylist
+        val isTikTok = !isYouTubeAny && TikTokUrlParser.isTikTokUrl(trimmed)
+        val isDirect = !isYouTubeAny && !isTikTok && (
             trimmed.endsWith(".mp3", ignoreCase = true) ||
                 trimmed.endsWith(".m4a", ignoreCase = true) ||
                 trimmed.endsWith(".aac", ignoreCase = true) ||
@@ -129,7 +138,8 @@ class ImportAudioViewModel(
 
         val providerName = when {
             isSpotify -> "Spotify"
-            isYouTube -> "YouTube"
+            isYouTubePlaylist -> "YouTube Playlist"
+            isYouTubeVideo -> "YouTube"
             isTikTok  -> "TikTok"
             isDirect  -> "Direct Audio"
             isHttp    -> "Web Audio"
@@ -145,13 +155,16 @@ class ImportAudioViewModel(
                 previewMetadata = null,
                 spotifyResolution = null,
                 selectedYouTubeUrl = null,
+                youtubePlaylist = null,
+                selectedPlaylistItemUrls = emptySet(),
+                detectedPlaylistIdForVideoUrl = if (isYouTubeVideo) playlistId else null,
                 noticeMessage = null,
                 importedTrack = null
             )
         }
 
-        // Auto-analyze when a valid YouTube or TikTok link is pasted
-        if ((isYouTube || isTikTok || isSpotify) && trimmed.isNotBlank()) {
+        // Auto-analyze when a valid YouTube, TikTok or Spotify link is pasted
+        if ((isYouTubeAny || isTikTok || isSpotify) && trimmed.isNotBlank()) {
             analyzeUrl()
         }
     }
@@ -160,9 +173,14 @@ class ImportAudioViewModel(
         val url = _uiState.value.urlInput.trim()
         if (url.isBlank()) return
 
+        if (_uiState.value.detectedProvider == "YouTube Playlist") {
+            loadYouTubePlaylist(url)
+            return
+        }
+
         analysisJob?.cancel()
         analysisJob = viewModelScope.launch {
-            _uiState.update { it.copy(isAnalyzing = true, errorMessage = null, previewMetadata = null) }
+            _uiState.update { it.copy(isAnalyzing = true, errorMessage = null, previewMetadata = null, youtubePlaylist = null) }
             if (_uiState.value.detectedProvider == "Spotify") {
                 val manager = spotifyImportManager
                 if (manager == null) {
@@ -317,6 +335,97 @@ class ImportAudioViewModel(
         _uiState.update { it.copy(selectedYouTubeUrl = url) }
     }
 
+    fun loadYouTubePlaylist(playlistUrlOverride: String? = null) {
+        val state = _uiState.value
+        val targetUrl = playlistUrlOverride?.trim()?.takeIf { it.isNotBlank() }
+            ?: state.detectedPlaylistIdForVideoUrl?.let(YouTubeUrlParser::normalizePlaylistUrl)
+            ?: state.urlInput.trim()
+        if (targetUrl.isBlank()) return
+
+        val extractor = youtubePlaylistExtractor
+        if (extractor == null) {
+            _uiState.update { it.copy(errorMessage = "La extracción de listas de YouTube no está disponible.") }
+            return
+        }
+
+        analysisJob?.cancel()
+        analysisJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isAnalyzing = true,
+                    errorMessage = null,
+                    previewMetadata = null,
+                    spotifyResolution = null,
+                    youtubePlaylist = null,
+                    selectedPlaylistItemUrls = emptySet()
+                )
+            }
+            val result = extractor.extract(targetUrl)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            result.onSuccess { playlist ->
+                _uiState.update {
+                    it.copy(
+                        isAnalyzing = false,
+                        detectedProvider = "YouTube Playlist",
+                        youtubePlaylist = playlist,
+                        selectedPlaylistItemUrls = playlist.items.map { item -> item.url }.toSet(),
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        isAnalyzing = false,
+                        errorMessage = error.message ?: "No se pudo cargar la lista de YouTube."
+                    )
+                }
+            }
+        }
+    }
+
+    fun togglePlaylistItem(url: String) {
+        _uiState.update { state ->
+            val updated = if (url in state.selectedPlaylistItemUrls) {
+                state.selectedPlaylistItemUrls - url
+            } else {
+                state.selectedPlaylistItemUrls + url
+            }
+            state.copy(selectedPlaylistItemUrls = updated)
+        }
+    }
+
+    fun selectAllPlaylistItems() {
+        val items = _uiState.value.youtubePlaylist?.items ?: return
+        _uiState.update { it.copy(selectedPlaylistItemUrls = items.map { item -> item.url }.toSet()) }
+    }
+
+    fun deselectAllPlaylistItems() {
+        _uiState.update { it.copy(selectedPlaylistItemUrls = emptySet()) }
+    }
+
+    fun downloadSelectedPlaylistItems() {
+        val state = _uiState.value
+        val playlist = state.youtubePlaylist ?: return
+        val selectedUrls = playlist.items
+            .map { it.url }
+            .filter { it in state.selectedPlaylistItemUrls }
+        if (selectedUrls.isEmpty()) return
+
+        val rawList = selectedUrls.joinToString("\n")
+        _uiState.update {
+            it.copy(
+                importMode = ImportMode.BATCH_LIST,
+                batchTextInput = rawList,
+                parsedBatchUrls = selectedUrls,
+                isRestoredBatchDraft = false,
+                batchCompleted = false,
+                errorMessage = null
+            )
+        }
+        onBatchDraftChanged(rawList)
+        startBatchImport(selectedUrls)
+    }
+
     fun cancelCurrentWork() {
         val state = _uiState.value
         when {
@@ -327,6 +436,7 @@ class ImportAudioViewModel(
             }
             state.isAnalyzing -> {
                 spotifyImportManager?.cancelCurrent()
+                youtubePlaylistExtractor?.cancel()
                 analysisJob?.cancel(CancellationException("Búsqueda cancelada"))
                 _uiState.update { it.copy(isAnalyzing = false, errorMessage = null, noticeMessage = "Búsqueda cancelada") }
             }

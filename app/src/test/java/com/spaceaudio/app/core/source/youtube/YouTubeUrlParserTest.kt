@@ -62,4 +62,17 @@ class YouTubeUrlParserTest {
         val thumb = YouTubeUrlParser.getThumbnailUrl(videoId)
         assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", thumb)
     }
+
+    @Test
+    fun testPlaylistUrlDetection() {
+        val playlistUrl = "https://www.youtube.com/playlist?list=PL1234567890abcdef"
+        assertEquals("PL1234567890abcdef", YouTubeUrlParser.extractPlaylistId(playlistUrl))
+        assertTrue(YouTubeUrlParser.isPlaylistUrl(playlistUrl))
+        assertEquals("https://www.youtube.com/playlist?list=PL1234567890abcdef", YouTubeUrlParser.normalizePlaylistUrl("PL1234567890abcdef"))
+
+        val videoInPlaylistUrl = "https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=OLAK5uy_abc123"
+        assertEquals("OLAK5uy_abc123", YouTubeUrlParser.extractPlaylistId(videoInPlaylistUrl))
+        assertFalse(YouTubeUrlParser.isPlaylistUrl(videoInPlaylistUrl))
+        assertEquals("dQw4w9WgXcQ", YouTubeUrlParser.extractVideoId(videoInPlaylistUrl))
+    }
 }

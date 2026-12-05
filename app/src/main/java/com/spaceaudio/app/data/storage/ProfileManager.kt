@@ -201,7 +201,7 @@ object AppThemeState {
 
     fun selectedBorderColor(): Color? = personalColors.firstOrNull { it.id == borderColorId && it.id != "auto" }?.color
 
-    fun selectedAvatarBorderColor(): Color = when (avatarBorderColorId) {
+    fun selectedAvatarBorderColor(): Color = if (blackWhiteThemeEnabled) Color.White else when (avatarBorderColorId) {
         "accent" -> accentColor
         else -> presets.firstOrNull { it.id == avatarBorderColorId }?.color ?: accentColor
     }

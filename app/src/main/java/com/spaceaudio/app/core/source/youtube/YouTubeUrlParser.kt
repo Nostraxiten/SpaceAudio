@@ -90,6 +90,44 @@ object YouTubeUrlParser {
         }
     }
 
+    private val PLAYLIST_ID_REGEX = Regex("^[a-zA-Z0-9_-]{2,}$")
+
+    /**
+     * Extracts playlist ID from `list=...` query parameter on YouTube URLs.
+     */
+    fun extractPlaylistId(url: String): String? {
+        val trimmed = url.trim()
+        if (trimmed.isBlank()) return null
+        return try {
+            val normalizedInput = if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+                "https://$trimmed"
+            } else {
+                trimmed
+            }
+            val uri = URI(normalizedInput)
+            val host = uri.host?.lowercase() ?: return null
+            if (!host.contains("youtube.com") && !host.contains("youtu.be")) return null
+            val query = uri.query ?: return null
+            query.split('&')
+                .map { it.split('=', limit = 2) }
+                .firstOrNull { it.size == 2 && it[0] == "list" && PLAYLIST_ID_REGEX.matches(it[1]) }
+                ?.get(1)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Returns true when the URL points directly to a YouTube playlist (/playlist?list=...).
+     */
+    fun isPlaylistUrl(url: String): Boolean {
+        return extractPlaylistId(url) != null && extractVideoId(url) == null
+    }
+
+    fun normalizePlaylistUrl(playlistId: String): String {
+        return "https://www.youtube.com/playlist?list=$playlistId"
+    }
+
     /**
      * Generates a high quality thumbnail URL for a given YouTube Video ID.
      */

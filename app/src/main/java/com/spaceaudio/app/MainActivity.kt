@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        (application as? SpaceAudioApplication)?.appContainer?.playerController?.persistPlaybackState(force = true)
         if (receiverRegistered) {
             unregisterReceiver(downloadCompleteReceiver)
             receiverRegistered = false

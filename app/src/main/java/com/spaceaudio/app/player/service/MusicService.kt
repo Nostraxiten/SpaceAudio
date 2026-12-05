@@ -223,7 +223,13 @@ class MusicService : MediaSessionService() {
         }
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        (application as? SpaceAudioApplication)?.appContainer?.playerController?.persistPlaybackState(force = true)
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        (application as? SpaceAudioApplication)?.appContainer?.playerController?.persistPlaybackState(force = true)
         serviceScope.cancel()
         mediaSession?.run {
             release()

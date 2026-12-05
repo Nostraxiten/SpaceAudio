@@ -134,7 +134,8 @@ fun MainAppScreen(
             appContainer.batchDownloadManager,
             initialBatchDraft = restoredBatchDraft,
             onBatchDraftChanged = { draft -> importDraftPreferences.edit().putString("batch_urls", draft).apply() },
-            spotifyImportManager = appContainer.spotifyImportManager
+            spotifyImportManager = appContainer.spotifyImportManager,
+            youtubePlaylistExtractor = appContainer.youtubePlaylistExtractor
         ).also { vm ->
             if (!initialSharedUrl.isNullOrBlank()) {
                 vm.onUrlChanged(initialSharedUrl)

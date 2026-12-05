@@ -465,6 +465,85 @@ def search_youtube(query: str, player_clients=None, limit: int = 5, cancel_token
     return json.dumps(candidates)
 
 
+def extract_youtube_playlist(url: str, player_clients=None, limit: int = 200, cancel_token=None) -> str:
+    """Extract flat entries (url, title, thumbnail, author, durationMs) from a YouTube playlist URL."""
+    clean_url = (url or "").strip()
+    if not clean_url:
+        raise ValueError("Empty playlist URL")
+    result_limit = max(1, min(int(limit or 200), 300))
+    clients = _validated_player_clients(player_clients)
+    options = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "ignoreerrors": True,
+        "socket_timeout": 15,
+        "extract_flat": "in_playlist",
+        "playlistend": result_limit,
+        "noplaylist": False,
+        "extractor_args": {"youtube": {"player_client": clients}},
+    }
+    with yt_dlp.YoutubeDL(options) as downloader:
+        info = downloader.extract_info(clean_url, download=False) or {}
+    if cancel_token is not None and cancel_token.get():
+        raise RuntimeError("Búsqueda cancelada por el usuario")
+
+    items = []
+    seen_ids = set()
+    for entry in (info.get("entries") or [])[:result_limit]:
+        if cancel_token is not None and cancel_token.get():
+            raise RuntimeError("Búsqueda cancelada por el usuario")
+        if not entry or not isinstance(entry, dict):
+            continue
+        raw_id = str(entry.get("id") or "").strip()
+        raw_url = str(entry.get("webpage_url") or entry.get("url") or "").strip()
+        video_id = raw_id
+        if not video_id and "v=" in raw_url:
+            video_id = raw_url.split("v=", 1)[1].split("&", 1)[0].strip()
+        if not video_id or len(video_id) != 11 or video_id in seen_ids:
+            continue
+
+        title = (entry.get("track") or entry.get("title") or "").strip()
+        if title in ("[Private video]", "[Deleted video]"):
+            continue
+        seen_ids.add(video_id)
+
+        watch_url = f"https://www.youtube.com/watch?v={video_id}"
+        thumbs = entry.get("thumbnails") or []
+        thumb_url = (
+            entry.get("thumbnail")
+            or (thumbs[-1].get("url") if isinstance(thumbs, list) and thumbs and isinstance(thumbs[-1], dict) else "")
+            or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+        )
+        author = (
+            entry.get("artist")
+            or entry.get("uploader")
+            or entry.get("channel")
+            or info.get("uploader")
+            or info.get("channel")
+            or "YouTube"
+        ).strip()
+        items.append({
+            "id": video_id,
+            "url": watch_url,
+            "title": title or f"YouTube Audio ({video_id})",
+            "author": author,
+            "durationMs": int(float(entry.get("duration") or 0) * 1000),
+            "thumbnailUrl": thumb_url,
+        })
+
+    if not items:
+        raise RuntimeError("No se encontraron vídeos disponibles en esta lista de YouTube.")
+
+    result = {
+        "title": (info.get("title") or "Lista de YouTube").strip(),
+        "author": (info.get("uploader") or info.get("channel") or "YouTube").strip(),
+        "playlistUrl": clean_url,
+        "items": items,
+    }
+    return json.dumps(result)
+
+
 def download_audio(url: str, output_dir: str, player_clients=None, cancel_token=None) -> str:
     def check_cancelled():
         if cancel_token is not None and cancel_token.get():

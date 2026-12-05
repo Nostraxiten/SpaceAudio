@@ -125,7 +125,8 @@ fun ProfileScreen(
         description = if (isEditing) description else profile.description,
         accentId = if (isEditing) accentId else profile.accentId,
         gradientEndId = if (isEditing) gradientEndId else profile.gradientEndId,
-        avatarBorderColorId = if (isEditing) avatarBorderColorId else profile.avatarBorderColorId
+        avatarBorderColorId = if (isEditing) avatarBorderColorId else profile.avatarBorderColorId,
+        blackWhiteThemeEnabled = if (isEditing) blackWhiteTheme else (profile.blackWhiteThemeEnabled || AppThemeState.blackWhiteThemeEnabled)
     )
 
     Column(
@@ -417,13 +418,27 @@ private fun ProfilePreview(
             AppThemeState.presets.firstOrNull { it.id == profile.gradientEndId }?.color ?: Color(0xFF9D4EDD)
         )
     )
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(SpaceCardBg)) {
+    val monochrome = profile.blackWhiteThemeEnabled
+    val cardBorder = if (monochrome) Color.White else SpaceCardBorder
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(SpaceCardBg)
+            .border(1.dp, cardBorder, RoundedCornerShape(18.dp))
+    ) {
         Box(Modifier.fillMaxWidth().height(164.dp).background(gradient).then(if (onChangeBanner != null) Modifier.clickable { onChangeBanner() } else Modifier), contentAlignment = Alignment.BottomEnd) {
             if (bannerModel != null) AsyncImage(model = bannerModel, contentDescription = "Banner del perfil", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             if (onChangeBanner != null) Text("Cambiar banner", color = textColorOn(Color.Black), fontSize = 12.sp, modifier = Modifier.padding(12.dp).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(8.dp)).padding(horizontal = 9.dp, vertical = 5.dp))
         }
         Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 18.dp)) {
-            val avatarBorder = if (profile.avatarBorderColorId == "accent") AppThemeState.presets.firstOrNull { it.id == profile.accentId }?.color ?: NeonCyan else AppThemeState.presets.firstOrNull { it.id == profile.avatarBorderColorId }?.color ?: AvatarBorderColor
+            val avatarBorder = if (monochrome) {
+                Color.White
+            } else if (profile.avatarBorderColorId == "accent") {
+                AppThemeState.presets.firstOrNull { it.id == profile.accentId }?.color ?: NeonCyan
+            } else {
+                AppThemeState.presets.firstOrNull { it.id == profile.avatarBorderColorId }?.color ?: AvatarBorderColor
+            }
             Box(Modifier.offset(y = (-42).dp).size(94.dp).clip(CircleShape).background(SpaceCardBg).border(4.dp, avatarBorder, CircleShape).then(if (onChangeAvatar != null) Modifier.clickable { onChangeAvatar() } else Modifier), contentAlignment = Alignment.Center) {
                 if (avatarModel != null) AsyncImage(model = avatarModel, contentDescription = "Avatar del perfil", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(CircleShape))
                 else Box(Modifier.fillMaxSize().background(SpaceSurfaceSubtle), contentAlignment = Alignment.Center) { Icon(Icons.Default.Person, null, tint = NeonCyan, modifier = Modifier.size(46.dp)) }

@@ -44,6 +44,8 @@ import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -673,10 +675,20 @@ fun ImportAudioScreen(
                 // Show analyze button only when no auto-analysis happened (non-YouTube/TikTok or manual re-check)
                 val showAnalyzeButton = uiState.urlInput.isNotBlank() &&
                     uiState.detectedProvider != "YouTube" &&
+                    uiState.detectedProvider != "YouTube Playlist" &&
                     uiState.detectedProvider != "TikTok" &&
                     !uiState.isAnalyzing &&
                     !uiState.isDownloading &&
                     uiState.importedTrack == null
+
+                if (uiState.detectedPlaylistIdForVideoUrl != null && !uiState.isAnalyzing && !uiState.isDownloading && uiState.youtubePlaylist == null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TextButton(onClick = { keyboardController?.hide(); viewModel.loadYouTubePlaylist() }) {
+                        Icon(Icons.Default.PlaylistPlay, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Esta URL incluye una lista de YouTube · Cargar lista completa", color = TextPrimary, fontSize = 12.sp)
+                    }
+                }
 
                 AnimatedVisibility(visible = showAnalyzeButton) {
                     Column {
@@ -769,6 +781,152 @@ fun ImportAudioScreen(
                                 contentDescription = "Dismiss error",
                                 tint = LaserPink.copy(alpha = 0.7f),
                                 modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── YouTube Playlist Preview & Selection ──────────────────────────
+        AnimatedVisibility(
+            visible = uiState.youtubePlaylist != null && !uiState.isAnalyzing && !uiState.isDownloading,
+            enter = fadeIn(tween(300)) + expandVertically(tween(300)),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            uiState.youtubePlaylist?.let { playlist ->
+                val selectedCount = playlist.items.count { it.url in uiState.selectedPlaylistItemUrls }
+                Column {
+                    Spacer(modifier = Modifier.height(18.dp))
+                    GlassmorphicCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        borderColor = NeonCyan.copy(alpha = 0.5f)
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "LISTA DE YOUTUBE",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp
+                                )
+                                Text(
+                                    text = "$selectedCount / ${playlist.items.size} seleccionadas",
+                                    color = TextPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = playlist.title,
+                                color = TextPrimary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = playlist.author,
+                                color = TextSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TextButton(onClick = { viewModel.selectAllPlaylistItems() }) {
+                                    Text("Marcar todas", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                TextButton(onClick = { viewModel.deselectAllPlaylistItems() }) {
+                                    Text("Desmarcar todas", color = TextSecondary, fontSize = 12.sp)
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                playlist.items.forEach { item ->
+                                    val isSelected = item.url in uiState.selectedPlaylistItemUrls
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (isSelected) NeonCyan.copy(alpha = 0.12f) else SpaceSurfaceSubtle)
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (isSelected) NeonCyan.copy(alpha = 0.55f) else SpaceCardBorder,
+                                                shape = RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable { viewModel.togglePlaylistItem(item.url) }
+                                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = isSelected,
+                                            onCheckedChange = { viewModel.togglePlaylistItem(item.url) },
+                                            colors = CheckboxDefaults.colors(
+                                                checkedColor = NeonCyan,
+                                                checkmarkColor = textColorOn(NeonCyan),
+                                                uncheckedColor = TextSecondary
+                                            )
+                                        )
+                                        AsyncImage(
+                                            model = item.thumbnailUrl,
+                                            contentDescription = item.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(52.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(SpaceSurfaceSubtle)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = item.title,
+                                                color = TextPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val durationLabel = if (item.durationMs > 0L) {
+                                                " · %d:%02d".format(item.durationMs / 60_000L, (item.durationMs % 60_000L) / 1_000L)
+                                            } else ""
+                                            Text(
+                                                text = "${item.author}$durationLabel",
+                                                color = TextSecondary,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = item.url,
+                                                color = TextMuted,
+                                                fontSize = 10.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
+                            NeonButton(
+                                text = "Descargar seleccionadas ($selectedCount)",
+                                onClick = {
+                                    keyboardController?.hide()
+                                    viewModel.downloadSelectedPlaylistItems()
+                                },
+                                icon = Icons.Default.Download,
+                                enabled = selectedCount > 0,
+                                accentColor = NeonCyan
                             )
                         }
                     }
